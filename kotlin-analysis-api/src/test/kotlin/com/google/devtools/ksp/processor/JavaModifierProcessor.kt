@@ -57,6 +57,28 @@ class JavaModifierProcessor(override val apiFeatures: ApiFeatures) : AbstractTes
             results.add("$declName: Visibility: $visibility")
             results.add("$declName: Modifiers: $modifiers")
         }
+
+        listOf(
+            "topLevelTransientProperty",
+            "topLevelVolatileProperty",
+            "dependencyPkg.pkgTopLevelTransientProperty",
+            "dependencyPkg.pkgTopLevelVolatileProperty",
+            "dependencyPkg.jvmNameTopLevelTransientProperty",
+            "dependencyPkg.jvmNameTopLevelVolatileProperty",
+        ).forEach { propName ->
+            resolver.getPropertyDeclarationByName(resolver.getKSNameFromString(propName), includeTopLevel = true)?.let { prop ->
+                prop.accept(ModifierVisitor(resolver), Unit)
+            }
+        }
+        listOf(
+            "topLevelSynchronizedFun",
+            "dependencyPkg.pkgTopLevelSynchronizedFun",
+            "dependencyPkg.jvmNameTopLevelSynchronizedFun",
+        ).forEach { funcName ->
+            resolver.getFunctionDeclarationsByName(resolver.getKSNameFromString(funcName), includeTopLevel = true).forEach { func ->
+                func.accept(ModifierVisitor(resolver), Unit)
+            }
+        }
         return emptyList()
     }
 
