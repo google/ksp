@@ -12,9 +12,9 @@ import java.io.File
 
 @RunWith(Parameterized::class)
 class AGPVersionBuiltInKotlinIT(
-    private val agpVersion: String,
+    private val agpVersion: String?,
     private val kotlinVersion: String?,
-    private val gradleVersion: String,
+    private val gradleVersion: String?,
     experimentalPsiResolution: String?
 ) {
     @Rule
@@ -30,6 +30,9 @@ class AGPVersionBuiltInKotlinIT(
         @Parameterized.Parameters(name = "AGP: {0}, KGP: {1}, Gradle: {2}, experimentalPsiResolution: {3}")
         fun data(): Collection<Array<String?>> {
             return listOf<Array<String?>>(
+                // Latest
+                arrayOf(null, null, null),
+
                 arrayOf("9.0.0-alpha14", null, "9.1.0"),
                 arrayOf("9.0.0-alpha14", "2.3.0-RC", "9.1.0"),
                 arrayOf("9.0.0-alpha14", "2.4.0", "9.1.0"),
@@ -47,9 +50,9 @@ class AGPVersionBuiltInKotlinIT(
         val gradleRunner = GradleRunner.create()
             .withProjectDir(project.root)
             .withArguments(":workload:compileDebugKotlin")
-        gradleVersion.let { gradleRunner.withGradleVersion(it) }
+        gradleVersion?.let { gradleRunner.withGradleVersion(it) }
 
-        agpVersion.let { project.setAgpVersion(it) }
+        agpVersion?.let { project.setAgpVersion(it) }
         kotlinVersion?.let {
             project.setKotlinVersion(it)
             setKotlinInBuildClasspath(it)

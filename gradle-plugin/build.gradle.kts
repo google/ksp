@@ -42,6 +42,13 @@ kotlin {
     }
 }
 
+// AGP 9.4.0-alpha01+ publishes `org.gradle.jvm.version = 17`. Request JVM 17 only when resolving the
+// compile classpath so `compileOnly(libs.agp)` resolves, while the published plugin keeps targeting
+// Java 11 for Gradle 8.x consumers without the Android plugin.
+configurations.named("compileClasspath") {
+    attributes { attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 17) }
+}
+
 tasks.validatePlugins {
     // TODO: https://github.com/gradle/gradle/issues/22600
     enableStricterValidation = true
