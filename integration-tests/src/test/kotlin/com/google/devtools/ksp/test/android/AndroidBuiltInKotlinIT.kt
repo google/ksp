@@ -327,8 +327,6 @@ class AndroidBuiltInKotlinIT(experimentalPsiResolution: Boolean) {
             """.trimIndent()
         )
 
-        File(project.root, "gradle.properties").appendText("\nagpVersion=9.0.0-beta05")
-
         gradleRunner.withArguments(":workload:assembleDebug", "--stacktrace").build().let { result ->
             Assert.assertEquals(
                 TaskOutcome.SUCCESS, result.task(":workload:kspDebugKotlin")?.outcome
