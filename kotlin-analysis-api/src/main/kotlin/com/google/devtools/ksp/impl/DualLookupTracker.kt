@@ -17,6 +17,7 @@
 
 package com.google.devtools.ksp.impl
 
+import com.google.devtools.ksp.common.normalizeLookupScope
 import com.google.devtools.ksp.impl.symbol.kotlin.separateQualifierAndName
 import com.intellij.util.containers.MultiMap
 import org.jetbrains.kotlin.incremental.LookupSymbol
@@ -34,13 +35,15 @@ class DualLookupTracker : LookupTracker {
         get() = symbolTracker.requiresPosition || classTracker.requiresPosition
 
     override fun record(filePath: String, position: Position, scopeFqName: String, scopeKind: ScopeKind, name: String) {
-        symbolTracker.record(filePath, position, scopeFqName, scopeKind, name)
+        val normalizedScope = scopeFqName.normalizeLookupScope()
+        symbolTracker.record(filePath, position, normalizedScope, scopeKind, name)
         when (scopeKind) {
             ScopeKind.CLASSIFIER -> {
                 val (outerScope, className) = separateQualifierAndName(scopeFqName)
                 // DO NOT USE: ScopeKind is meaningless
                 classTracker.record(filePath, position, outerScope, scopeKind, className)
             }
+
             ScopeKind.PACKAGE -> packageLookups.putValue(LookupSymbol(name, scopeFqName), filePath)
         }
     }
