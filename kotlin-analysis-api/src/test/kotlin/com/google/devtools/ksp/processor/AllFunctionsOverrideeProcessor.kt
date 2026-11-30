@@ -22,15 +22,19 @@ import com.google.devtools.ksp.closestClassDeclaration
 import com.google.devtools.ksp.getClassDeclarationByName
 import com.google.devtools.ksp.processing.Resolver
 import com.google.devtools.ksp.symbol.KSAnnotated
+import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 
 /**
- * Logs `findOverridee()` for every function returned by [getAllFunctions], including inherited ones such as the
- * `equals` / `hashCode` / `toString` members of `kotlin.Any`, for each class named in the processor input.
+ * Logs `findOverridee()` for every function returned by [KSClassDeclaration.getAllFunctions],
+ * including inherited ones such as the `equals` / `hashCode` / `toString` members of `kotlin.Any`,
+ * for each class named in the processor input.
  */
-class AllFunctionsOverrideeProcessor(val classNames: List<String>, override val apiFeatures: ApiFeatures) :
-    AbstractTestProcessor() {
+class AllFunctionsOverrideeProcessor(
+    val classNames: List<String>,
+    override val apiFeatures: ApiFeatures,
+) : AbstractTestProcessor() {
     private val results = mutableListOf<String>()
 
     override fun toResult(): List<String> = results
@@ -39,7 +43,8 @@ class AllFunctionsOverrideeProcessor(val classNames: List<String>, override val 
         classNames.forEach { className ->
             val subject = resolver.getClassDeclarationByName(className)!!
             results.add("$className:")
-            subject.getAllFunctions()
+            subject
+                .getAllFunctions()
                 .filterNot { it.simpleName.asString() == "<init>" }
                 .map { "${it.toSignature()} -> ${it.findOverridee()?.toSignature()}" }
                 .sorted()

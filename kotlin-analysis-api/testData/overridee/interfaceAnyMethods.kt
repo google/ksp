@@ -16,7 +16,7 @@
  */
 
 // TEST PROCESSOR: AllFunctionsOverrideeProcessor
-// PROCESSOR INPUT: NoAnyOverrides, ExplicitAnyOverrides, UnrelatedOverloads, ImplementsInterface
+// PROCESSOR INPUT: NoAnyOverrides, ExplicitAnyOverrides, UnrelatedOverloads, ImplementsInterface, PlainClass
 // EXPECTED:
 // NoAnyOverrides:
 // Any.equals(other:Any) -> Any.equals(other:Any)
@@ -63,4 +63,8 @@ class ImplementsInterface : NoAnyOverrides {
     override fun equals(other: Any?): Boolean = false
     override fun hashCode(): Int = 0
     override fun toString(): String = ""
+}
+
+class PlainClass {
+    fun bar(): Int = 1
 }
