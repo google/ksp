@@ -781,6 +781,13 @@ abstract class KSPUnitTestSuite(
         runKSPTest("overridee/javaAnno.kt")
     }
 
+    @Bug("https://github.com/google/ksp/issues/2897", BugState.OPEN)
+    @TestMetadata("overridee/interfaceAnyMethods.kt")
+    @Test
+    fun testInterfaceAnyMethods() {
+        runFailingKSPTest("overridee/interfaceAnyMethods.kt")
+    }
+
     @TestMetadata("overridee/javaOverrideInSource.kt")
     @Test
     fun testJavaOverrideInSource() {
