@@ -16,7 +16,14 @@ You generally only need to submit a CLA once, so if you've already submitted one
 (even if it was for a different project), you probably don't need to do it
 again.
 
+All submissions to Google Open Source projects need to follow
+Google’s Contributor License Agreement (CLA), which covers any original work of
+authorship included in the submission.
+This doesn’t prohibit the use of coding assistance tools, including tool-, AI-,
+or machine-generated code, as long as these submissions abide by the CLA's requirements.
+
 ## AI Coding Agents
+
 If you are using an AI coding assistant to contribute to this repository,
 please ensure it reads AGENTS.md for required methodology, project context, and workflows.
 
