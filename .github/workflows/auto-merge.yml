@@ -7,7 +7,7 @@ on:
     branches: [ main ]
 
 env:
-  RELEASE_BRANCH: "2.3.15-release"
+  RELEASE_BRANCH: "2.3.16-release"
 
 jobs:
   test:
