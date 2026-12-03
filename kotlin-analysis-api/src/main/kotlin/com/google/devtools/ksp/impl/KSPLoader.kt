@@ -20,10 +20,12 @@ import com.google.devtools.ksp.processing.KSPConfig
 import com.google.devtools.ksp.processing.KspGradleLogger
 import com.google.devtools.ksp.processing.SymbolProcessorProvider
 import com.intellij.util.concurrency.AppExecutorUtil
+import com.intellij.util.io.DirectByteBufferAllocator
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import java.io.ByteArrayInputStream
 import java.io.ObjectInputStream
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.function.Supplier
 
@@ -62,26 +64,43 @@ class KSPLoader {
         @JvmStatic
         fun shutdown() {
             var firstError: Throwable? = null
-            try {
-                AppExecutorUtil.shutdownApplicationScheduledExecutorService()
-                AppExecutorUtil.getAppScheduledExecutorService().awaitTermination(5, TimeUnit.SECONDS)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-                firstError = e
-            } catch (e: Throwable) {
-                firstError = e
-            }
-            try {
-                Dispatchers.shutdown()
-            } catch (e: Throwable) {
-                if (firstError == null) {
-                    firstError = e
-                } else {
-                    firstError.addSuppressed(e)
+            fun runStep(block: () -> Unit) {
+                try {
+                    block()
+                } catch (e: Throwable) {
+                    if (e is InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                    val existing = firstError
+                    if (existing == null) {
+                        firstError = e
+                    } else {
+                        existing.addSuppressed(e)
+                    }
                 }
             }
-            if (firstError != null) {
-                throw firstError
+
+            runStep {
+                AppExecutorUtil.shutdownApplicationScheduledExecutorService()
+                AppExecutorUtil.getAppScheduledExecutorService().awaitTermination(5, TimeUnit.SECONDS)
+            }
+            runStep {
+                shutdownDirectByteBufferAllocator()
+            }
+            runStep {
+                Dispatchers.shutdown()
+            }
+            firstError?.let { throw it }
+        }
+
+        private fun shutdownDirectByteBufferAllocator() {
+            val field = DirectByteBufferAllocator::class.java.declaredFields
+                .firstOrNull { it.name == "singleThreadAllocator" } ?: return
+            field.isAccessible = true
+            val allocator = field.get(null) as? ExecutorService ?: return
+            allocator.shutdown()
+            if (!allocator.awaitTermination(5, TimeUnit.SECONDS)) {
+                allocator.shutdownNow()
             }
         }
     }

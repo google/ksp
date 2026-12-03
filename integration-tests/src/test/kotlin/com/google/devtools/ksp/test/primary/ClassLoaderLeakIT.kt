@@ -52,6 +52,7 @@ class ClassLoaderLeakIT {
                     val threads = Thread.getAllStackTraces().keys
                     val kspThreads = threads.filter { t ->
                         t.name == "Periodic tasks thread" ||
+                            t.name == "DirectBufferWrapper allocation thread" ||
                             t.javaClass.name.startsWith("ksp.") ||
                             (t !== Thread.currentThread() && t.contextClassLoader?.toString()?.contains("project-workload") == true)
                     }
@@ -122,7 +123,9 @@ class ClassLoaderLeakIT {
                 doLast {
                     val threads = Thread.getAllStackTraces().keys
                     val kspThreads = threads.filter { t ->
-                        t.name == "Periodic tasks thread" || t.javaClass.name.startsWith("ksp.")
+                        t.name == "Periodic tasks thread" ||
+                            t.name == "DirectBufferWrapper allocation thread" ||
+                            t.javaClass.name.startsWith("ksp.")
                     }
                     println("KSP_THREADS_COUNT=" + kspThreads.size)
                 }
