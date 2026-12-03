@@ -195,6 +195,7 @@ abstract class KspAATask @Inject constructor(
             kotlinCompileProvider: TaskProvider<AbstractKotlinCompileTool<*>>,
             processorClasspath: Configuration,
             kspExtension: KspExtension,
+            kspClassOutput: FileCollection,
         ): TaskProvider<KspAATask> {
             val project = kotlinCompilation.target.project
             val isolatedClassLoaderCacheBuildServiceProvider = project.gradle.sharedServices.registerIfAbsent(
@@ -297,7 +298,16 @@ abstract class KspAATask @Inject constructor(
                                     }
                                 )
                             } else {
-                                cfg.libraries.from(kotlinCompileProvider.get().libraries)
+                                val compileLibraries = kotlinCompileProvider.get().libraries
+                                cfg.libraries.from(
+                                    project.files(
+                                        Callable {
+                                            // Exclude the exact kspClassOutput FileCollection by identity to break
+                                            // the self-dependency without resolving compileLibraries.from entries.
+                                            project.files(compileLibraries.from.filter { it !== kspClassOutput })
+                                        }
+                                    )
+                                )
                                 cfg.libraries.from(androidComponents.sdkComponents.bootClasspath)
                             }
                         } else {
@@ -306,7 +316,9 @@ abstract class KspAATask @Inject constructor(
                             cfg.libraries.from(
                                 project.files(
                                     Callable {
-                                        kotlinCompileProvider.get().libraries.filter {
+                                        project.files(
+                                            kotlinCompileProvider.get().libraries.from.filter { it !== kspClassOutput }
+                                        ).filter {
                                             !kspOutputDir.get().asFile.isParentOf(it) &&
                                                 !kaptGeneratedClassesDir.isParentOf(it) &&
                                                 !(it.isDirectory && it.listFiles()?.isEmpty() == true)
