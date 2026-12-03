@@ -675,5 +675,101 @@ class GradleCompilationTest(isExperimentalPsiResolution: Boolean) {
         val generatedFile = testRule.appModule.moduleRoot.resolve("build/generated/ksp/debugAndroidTest/kotlin/Generated.kt")
         assertThat(generatedFile.exists()).isTrue()
     }
+
+    private fun verifyCompileLibrariesTaskDependency(
+        compileTaskName: String,
+        kspTaskName: String,
+        assembleTaskName: String,
+        setup: () -> Unit,
+    ) {
+        setup()
+        testRule.appModule.dependencies.add(module(configuration = "ksp", testRule.processorModule))
+        testRule.appModule.addSource(
+            "Sample.kt",
+            """
+            package com.example.lib
+
+            class Sample {
+                fun greet(name: String): String = "Hello, ${'$'}name"
+            }
+            """.trimIndent()
+        )
+        class NoOpProcessor : SymbolProcessor {
+            override fun process(resolver: Resolver): List<KSAnnotated> = emptyList()
+        }
+        class Provider : TestSymbolProcessorProvider({ NoOpProcessor() })
+        testRule.addProvider(Provider::class)
+        testRule.appModule.buildFileAdditions.add(
+            """
+            abstract class ReadLibraries : DefaultTask() {
+                @get:Classpath
+                abstract val libraries: ConfigurableFileCollection
+
+                @TaskAction
+                fun read() = logger.lifecycle("entries=${'$'}{libraries.files.size}")
+            }
+
+            tasks.register<ReadLibraries>("readKotlinLibraries") {
+                libraries.from(
+                    tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>("$compileTaskName")
+                        .flatMap { it.libraries.elements }
+                )
+            }
+            """.trimIndent()
+        )
+
+        val args = listOf(
+            ":app:$assembleTaskName",
+            ":app:readKotlinLibraries",
+            "--configuration-cache",
+            "--configuration-cache-problems=fail",
+            "--stacktrace",
+        )
+        val firstResult = testRule.runner().withArguments(args).build()
+        assertThat(firstResult.task(":app:$kspTaskName")?.outcome).isEqualTo(TaskOutcome.SUCCESS)
+        assertThat(firstResult.task(":app:readKotlinLibraries")?.outcome).isEqualTo(TaskOutcome.SUCCESS)
+
+        // On a cold runner AGP can download compileSdk during the first build, which invalidates
+        // the initial cache entry once; retry once so we still assert actual cache reuse.
+        var secondResult = testRule.runner().withArguments(args).build()
+        if (!secondResult.output.contains("Configuration cache entry reused")) {
+            secondResult = testRule.runner().withArguments(args).build()
+        }
+        assertThat(secondResult.output).contains("Configuration cache entry reused")
+        assertThat(secondResult.task(":app:readKotlinLibraries")?.outcome).isEqualTo(TaskOutcome.SUCCESS)
+    }
+
+    @Test
+    fun testCompileLibrariesTaskDependencyAndroidBuiltIn() {
+        verifyCompileLibrariesTaskDependency(
+            compileTaskName = "compileDebugKotlin",
+            kspTaskName = "kspDebugKotlin",
+            assembleTaskName = "assembleDebug",
+        ) {
+            testRule.setupAndroidLibraryModule(enableAgpBuiltInKotlinSupport = true)
+        }
+    }
+
+    @Test
+    fun testCompileLibrariesTaskDependencyAndroidLegacy() {
+        verifyCompileLibrariesTaskDependency(
+            compileTaskName = "compileDebugKotlin",
+            kspTaskName = "kspDebugKotlin",
+            assembleTaskName = "assembleDebug",
+        ) {
+            testRule.setupAndroidLibraryModule(enableAgpBuiltInKotlinSupport = false)
+        }
+    }
+
+    @Test
+    fun testCompileLibrariesTaskDependencyJvm() {
+        verifyCompileLibrariesTaskDependency(
+            compileTaskName = "compileKotlin",
+            kspTaskName = "kspKotlin",
+            assembleTaskName = "assemble",
+        ) {
+            testRule.setupAppAsJvmApp()
+        }
+    }
 }
 

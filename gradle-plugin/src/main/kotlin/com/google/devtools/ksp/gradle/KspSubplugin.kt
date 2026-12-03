@@ -208,12 +208,15 @@ class KspGradleSubplugin @Inject internal constructor(private val registry: Tool
         )
 
         // Create and configure KSP tasks.
+        val kspClassOutput = project.files(classOutputDir)
         val kspTaskProvider = KspAATask.registerKspAATask(
             kotlinCompilation,
             kotlinCompileProvider,
             processorClasspath,
             kspExtension,
+            kspClassOutput,
         )
+        kspClassOutput.builtBy(kspTaskProvider)
 
         val isAndroidKmp = project.isAndroidKmpProject() &&
             kotlinCompilation is KotlinMultiplatformAndroidCompilation
@@ -238,7 +241,7 @@ class KspGradleSubplugin @Inject internal constructor(private val registry: Tool
 
         kotlinCompileProvider.configure { kotlinCompile ->
             when (kotlinCompile) {
-                is AbstractKotlinCompile<*> -> kotlinCompile.libraries.from(project.files(classOutputDir))
+                is AbstractKotlinCompile<*> -> kotlinCompile.libraries.from(kspClassOutput)
                 // is KotlinNativeCompile -> TODO: support binary generation?
             }
         }
