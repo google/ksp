@@ -19,8 +19,14 @@ package com.google.devtools.ksp.impl
 import com.google.devtools.ksp.processing.KSPConfig
 import com.google.devtools.ksp.processing.KspGradleLogger
 import com.google.devtools.ksp.processing.SymbolProcessorProvider
+import com.intellij.util.concurrency.AppExecutorUtil
+import com.intellij.util.io.DirectByteBufferAllocator
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import java.io.ByteArrayInputStream
 import java.io.ObjectInputStream
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.function.Supplier
 
 class KSPLoader {
@@ -47,6 +53,55 @@ class KSPLoader {
             }
             val ksp = KotlinSymbolProcessing(kspConfig, processorProviders, KspGradleLogger(logLevel))
             return ksp.execute().ordinal
+        }
+
+        /**
+         * Shuts down background threads started inside the KSP2 engine classloader so that the
+         * classloader (and any plugin classloader captured via thread contextClassLoader) can be
+         * garbage collected after the build finishes.
+         */
+        @OptIn(DelicateCoroutinesApi::class)
+        @JvmStatic
+        fun shutdown() {
+            var firstError: Throwable? = null
+            fun runStep(block: () -> Unit) {
+                try {
+                    block()
+                } catch (e: Throwable) {
+                    if (e is InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                    val existing = firstError
+                    if (existing == null) {
+                        firstError = e
+                    } else {
+                        existing.addSuppressed(e)
+                    }
+                }
+            }
+
+            runStep {
+                AppExecutorUtil.shutdownApplicationScheduledExecutorService()
+                AppExecutorUtil.getAppScheduledExecutorService().awaitTermination(5, TimeUnit.SECONDS)
+            }
+            runStep {
+                shutdownDirectByteBufferAllocator()
+            }
+            runStep {
+                Dispatchers.shutdown()
+            }
+            firstError?.let { throw it }
+        }
+
+        private fun shutdownDirectByteBufferAllocator() {
+            val field = DirectByteBufferAllocator::class.java.declaredFields
+                .firstOrNull { it.name == "singleThreadAllocator" } ?: return
+            field.isAccessible = true
+            val allocator = field.get(null) as? ExecutorService ?: return
+            allocator.shutdown()
+            if (!allocator.awaitTermination(5, TimeUnit.SECONDS)) {
+                allocator.shutdownNow()
+            }
         }
     }
 }
