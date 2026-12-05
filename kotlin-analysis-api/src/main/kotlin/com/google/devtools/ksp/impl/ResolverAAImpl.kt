@@ -271,7 +271,11 @@ class ResolverAAImpl(
                 )
 
         Origin.SYNTHETIC -> existingJavaModifiers(declaration)
-    }
+    }.filterOutFinalIfVolatile()
+
+    // According to the JVM specification, ACC_VOLATILE and ACC_FINAL are mutually exclusive, so we defer to ACC_VOLATILE
+    private fun Set<Modifier>.filterOutFinalIfVolatile(): Set<Modifier> =
+        if (Modifier.JAVA_VOLATILE in this) this - Modifier.FINAL else this
 
     private fun existingJavaModifiers(declaration: KSDeclaration): Set<Modifier> =
         declaration.modifiers.filter { it in javaModifiers }.toSet()
