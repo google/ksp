@@ -48,8 +48,10 @@ object IsolatedClassLoaderCache {
      * and re-JITted for every module, which is pure overhead. Reusing the loader keeps the JIT
      * profile warm across modules.
      *
-     * This is opt-in via the `ksp.classloader.cache.processors` Gradle property, because reusing a
-     * loader also extends the lifetime of any static state held by processors.
+     * Enabled by default and configurable via the `ksp.classloader.cache.processors` Gradle
+     * property. Because reusing a loader keeps processor classes and any static state they hold
+     * alive until the end of the build, builds that encounter heap or metaspace pressure or use
+     * stateful processors can disable it with `ksp.classloader.cache.processors=false`.
      */
     internal val processorCache = ConcurrentHashMap<ProcessorClassLoaderKey, URLClassLoader>()
 
