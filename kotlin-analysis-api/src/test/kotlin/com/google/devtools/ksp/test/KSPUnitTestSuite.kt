@@ -702,13 +702,13 @@ abstract class KSPUnitTestSuite(
     @TestMetadata("diamondInheritance.kt")
     @Test
     fun testDiamondInheritance() {
-        runTest("$AA_PATH/diamondInheritance.kt")
+        runKSPTest("diamondInheritance.kt")
     }
 
     @TestMetadata("diamondInheritanceRepeatable.kt")
     @Test
     fun testDiamondInheritanceRepeatable() {
-        runTest("$AA_PATH/diamondInheritanceRepeatable.kt")
+        runKSPTest("diamondInheritanceRepeatable.kt")
     }
 
     @TestMetadata("lateinitProperties.kt")
