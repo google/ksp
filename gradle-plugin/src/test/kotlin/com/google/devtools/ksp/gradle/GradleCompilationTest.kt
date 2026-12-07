@@ -771,5 +771,37 @@ class GradleCompilationTest(isExperimentalPsiResolution: Boolean) {
             testRule.setupAppAsJvmApp()
         }
     }
+
+    @Test
+    fun outOfMemoryLogsProcessorCacheHintOnlyWhenEnabled() {
+        testRule.setupAppAsJvmApp()
+        testRule.appModule.dependencies.add(
+            module(configuration = "ksp", testRule.processorModule)
+        )
+        testRule.appModule.addSource("Foo.kt", "class Foo\n")
+
+        class OomProcessor : SymbolProcessor {
+            override fun process(resolver: Resolver): List<KSAnnotated> {
+                throw OutOfMemoryError("simulated heap exhaustion")
+            }
+        }
+
+        class Provider : TestSymbolProcessorProvider({ OomProcessor() })
+
+        testRule.addProvider(Provider::class)
+
+        val oomHint = "KSP ran out of memory while processor classloader caching is enabled."
+
+        val defaultFailure = testRule.runner()
+            .withArguments("app:assemble")
+            .buildAndFail()
+        assertThat(defaultFailure.output).contains(oomHint)
+        assertThat(defaultFailure.output).contains("-Pksp.classloader.cache.processors=false")
+
+        val disabledFailure = testRule.runner()
+            .withArguments("app:assemble", "-Pksp.classloader.cache.processors=false")
+            .buildAndFail()
+        assertThat(disabledFailure.output).doesNotContain(oomHint)
+    }
 }
 

@@ -24,7 +24,9 @@ Please refer to [KSP2 API Changes](ksp2api.md) to see more details.
 
 Unlike KSP1, which runs in `KotlinCompileDaemon`, KSP2 runs in Gradle daemon. This has 2 implications:
 1. Gradle daemon usually has a lower default heap limit. You may need to increase it by the following Gradle property,
-for example: `org.gradle.jvmargs=-Xmx4096M -XX:MaxMetaspaceSize=1024m`
+for example: `org.gradle.jvmargs=-Xmx4096M -XX:MaxMetaspaceSize=1024m`.
+In multi-module builds, if you still hit heap or metaspace pressure, you can also disable processor classloader caching
+by setting `ksp.classloader.cache.processors=false` in `gradle.properties`.
 2. The debug flags now need to be passed to Gradle rather than `KotlinCompileDaemon`. To debug KSP2 and/or processors,
    pass the system property `-Dorg.gradle.debug=true` in the Gradle command line.
 
