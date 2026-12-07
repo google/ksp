@@ -18,12 +18,12 @@
 // WITH_RUNTIME
 // TEST PROCESSOR: RecordJavaSupertypesProcessor
 // EXPECTED:
-// <anonymous>.A: main/A.java
-// <anonymous>.B: main/A.java
-// <anonymous>.C: main/A.java
-// <anonymous>.C: main/C.java
-// <anonymous>.D: main/C.java
-// <anonymous>.D: main/D.java
+// .A: main/A.java
+// .B: main/A.java
+// .C: main/A.java
+// .C: main/C.java
+// .D: main/C.java
+// .D: main/D.java
 // kotlin.Any: main/C.java
 // kotlin.Any: main/D.java
 // END
