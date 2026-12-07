@@ -843,12 +843,20 @@ internal fun KaValueParameterSymbol.getDefaultValue(): KaAnnotationValue? = when
 }
 
 @OptIn(KaExperimentalApi::class)
-internal fun fillInDeepSubstitutor(context: KaType, substitutorBuilder: KaSubstitutorBuilder) {
+internal fun fillInDeepSubstitutor(context: KaType, substitutorBuilder: KaSubstitutorBuilder) =
+    fillInDeepSubstitutorMemoized(context, substitutorBuilder, mutableSetOf())
+
+@OptIn(KaExperimentalApi::class)
+private fun fillInDeepSubstitutorMemoized(
+    context: KaType,
+    substitutorBuilder: KaSubstitutorBuilder,
+    visited: MutableSet<KaClassSymbol>
+) {
     val unwrappedType = when (context) {
         is KaClassType -> context
         is KaFlexibleType -> {
-            fillInDeepSubstitutor(context.upperBound, substitutorBuilder)
-            fillInDeepSubstitutor(context.lowerBound, substitutorBuilder)
+            fillInDeepSubstitutorMemoized(context.upperBound, substitutorBuilder, visited)
+            fillInDeepSubstitutorMemoized(context.lowerBound, substitutorBuilder, visited)
             return
         }
 
@@ -867,8 +875,14 @@ internal fun fillInDeepSubstitutor(context: KaType, substitutorBuilder: KaSubsti
         val arg = projection.type ?: param.upperBounds.firstOrNull() ?: analyze { useSiteSession.builtinTypes.any }
         substitutorBuilder.substitution(param, arg)
     }
-    (context.symbol as? KaClassSymbol)?.superTypes?.forEach {
-        fillInDeepSubstitutor(it, substitutorBuilder)
+
+    val classSymbol = context.symbol as? KaClassSymbol ?: return
+    if (!visited.add(classSymbol)) {
+        return
+    }
+
+    classSymbol.superTypes.forEach {
+        fillInDeepSubstitutorMemoized(it, substitutorBuilder, visited)
     }
 }
 
