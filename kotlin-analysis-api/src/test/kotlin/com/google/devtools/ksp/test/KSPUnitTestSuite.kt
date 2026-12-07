@@ -711,6 +711,12 @@ abstract class KSPUnitTestSuite(
         runKSPTest("diamondInheritanceRepeatable.kt")
     }
 
+    @TestMetadata("diamondInheritanceAsMemberOf.kt")
+    @Test
+    fun testDiamondInheritanceAsMemberOf() {
+        runKSPTest("diamondInheritanceAsMemberOf.kt")
+    }
+
     @TestMetadata("lateinitProperties.kt")
     @Test
     fun testLateinitProperties() {
