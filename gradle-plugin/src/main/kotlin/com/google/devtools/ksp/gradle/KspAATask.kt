@@ -501,13 +501,14 @@ abstract class KspAATask @Inject constructor(
                             .map { it.toBoolean() }
                             .orElse(false)
                     )
-                    // Opt-in: reuse processor classloaders across modules in the same build.
-                    // Off by default because it extends the lifetime of processor static state.
+                    // Reuse processor classloaders across modules in the same build by default.
+                    // Can be disabled via -Pksp.classloader.cache.processors=false if extended
+                    // classloader/static-state lifetimes cause heap or metaspace pressure or break stateful processors.
                     cfg.cacheProcessorClassloader.value(
                         project.providers
                             .gradleProperty("ksp.classloader.cache.processors")
                             .map { it.toBoolean() }
-                            .orElse(false)
+                            .orElse(true)
                     )
                     // TODO: pass targets of common
                 }
@@ -913,7 +914,15 @@ abstract class KspAAWorkerAction : WorkAction<KspAAWorkParameter> {
             if (e.targetException !is NoProcessorProvidersException) {
                 kspGradleLogger.exception(e.targetException)
             }
+            if (cacheProcessorLoader && e.targetException is OutOfMemoryError) {
+                logProcessorCacheOomHint(kspGradleLogger)
+            }
             throw e.targetException
+        } catch (e: OutOfMemoryError) {
+            if (cacheProcessorLoader) {
+                logProcessorCacheOomHint(kspGradleLogger)
+            }
+            throw e
         } finally {
             // Cached loaders are shared across modules for the lifetime of the build service,
             // so closing here would break every subsequent module that reuses them.
@@ -960,6 +969,16 @@ abstract class KspAAWorkerAction : WorkAction<KspAAWorkParameter> {
         )
         return IsolatedClassLoaderCache.processorCache.computeIfAbsent(processorKey) {
             createProcessorClassLoader(gradleCfg, isolatedClassLoader)
+        }
+    }
+
+    private fun logProcessorCacheOomHint(logger: KspGradleLogger) {
+        runCatching {
+            logger.error(
+                "KSP ran out of memory while processor classloader caching is enabled. " +
+                    "Try increasing the Gradle daemon heap/metaspace size (e.g., via org.gradle.jvmargs) " +
+                    "or disabling caching with -Pksp.classloader.cache.processors=false."
+            )
         }
     }
 }
