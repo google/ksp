@@ -1,26 +1,21 @@
 * @hfmehmed @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
 
-/.github/ @hfmehmed @jaschdoc @troelsbjerre
-/buildSrc/ @hfmehmed @jaschdoc @troelsbjerre
-/gradle-plugin/ @hfmehmed @troelsbjerre
+/api/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
+/symbol-processing/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
+/kotlin-analysis-api/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
+
+/benchmark/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
+/test-utils/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
+/common-util/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
+/common-deps/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
+
+/buildSrc/ @hfmehmed @jaschdoc
+/gradle/ @hfmehmed @jaschdoc
+
 build.gradle.kts @hfmehmed @jaschdoc
 settings.gradle.kts @hfmehmed @jaschdoc
 gradle.properties @hfmehmed @jaschdoc
 gradlew @hfmehmed @jaschdoc
+gradlew.bat @hfmehmed @jaschdoc
 
-/api/ @jaschdoc @troelsbjerre
-/symbol-processing/ @jaschdoc @troelsbjerre
-/kotlin-analysis-api/ @jaschdoc @troelsbjerre
-/symbol-processing-aa-embeddable/ @hfmehmed @jaschdoc @troelsbjerre
-
-/integration-tests/ @hfmehmed @jaschdoc @troelsbjerre
-/benchmark/ @jaschdoc @troelsbjerre
-/test-utils/ @jaschdoc @troelsbjerre
-/common-util/ @jaschdoc @troelsbjerre
-/common-deps/ @jaschdoc @troelsbjerre
-
-/docs/ @hfmehmed @jaschdoc @troelsbjerre
-/examples/ @hfmehmed @jaschdoc @troelsbjerre
-README.md @hfmehmed @jaschdoc @troelsbjerre
-CONTRIBUTING.md @hfmehmed @jaschdoc @troelsbjerre
-DEVELOPMENT.md @hfmehmed @jaschdoc @troelsbjerre
+/integration-tests/src/test/resources/ @hfmehmed @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
