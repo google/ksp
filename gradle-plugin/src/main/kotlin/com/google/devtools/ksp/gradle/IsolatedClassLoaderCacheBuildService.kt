@@ -65,6 +65,9 @@ object IsolatedClassLoaderCache {
     /** Cache of KSP loaders whose parent is from [sharedCache], keyed by the API and the rest of KSP's classpath. */
     internal val kspImplCache = ConcurrentHashMap<Pair<List<String>, List<String>>, URLClassLoader>()
 
+    /** Names of the non-API KSP classes processors were already warned about, until [clear]. */
+    internal val warnedClasses: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     fun clear() {
         val classLoaders = cache.values + processorCache.values + sharedCache.values + kspImplCache.values
         classLoaders.forEach { classLoader ->
@@ -78,6 +81,7 @@ object IsolatedClassLoaderCache {
         processorCache.clear()
         sharedCache.clear()
         kspImplCache.clear()
+        warnedClasses.clear()
     }
 }
 

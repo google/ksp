@@ -42,6 +42,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileCollection
 import org.gradle.api.logging.LogLevel
+import org.gradle.api.logging.Logging
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
@@ -822,7 +823,7 @@ abstract class KspAAWorkerAction : WorkAction<KspAAWorkParameter> {
         val isolatedClassLoaderCache = IsolatedClassLoaderCache.cache
         val key = kspClasspath.files.map { it.toURI().toURL() }.joinToString { it.path }
         val isolateProcessors = gradleCfg.isolateProcessors.get()
-        val kspApiFiles = if (isolateProcessors) parameters.kspApiClasspath.files else emptySet()
+        val kspApiFiles = parameters.kspApiClasspath.files
         // With isolateProcessors, KSP and processors share this parent, so the KSP API (e.g. SymbolProcessorProvider)
         // and kotlin-stdlib are loaded once, by it, and processors see nothing else of KSP.
         val sharedClassLoader = if (isolateProcessors) {
@@ -850,7 +851,7 @@ abstract class KspAAWorkerAction : WorkAction<KspAAWorkParameter> {
                 )
             }
         }
-        val processorParentClassLoader = sharedClassLoader ?: isolatedClassLoader
+        val processorParentClassLoader = sharedClassLoader ?: LeakWarningClassLoader(isolatedClassLoader, kspApiFiles)
 
         val kspGradleLogger = KspGradleLogger(gradleCfg.logLevel.get().ordinal)
         val cacheProcessorLoader = gradleCfg.cacheProcessorClassloader.get()
@@ -998,7 +999,7 @@ abstract class KspAAWorkerAction : WorkAction<KspAAWorkParameter> {
     /**
      * Creates a classloader over the processor classpath, delegating to [isolatedClassLoader] so
      * that processors resolve KSP's own API classes from the shared, already-cached parent. That
-     * parent is KSP's loader, or with [KspGradleConfig.isolateProcessors], the API loader it shares.
+     * parent wraps KSP's loader, or with [KspGradleConfig.isolateProcessors], is the API loader it shares.
      */
     private fun createProcessorClassLoader(
         gradleCfg: KspGradleConfig,
@@ -1036,6 +1037,35 @@ abstract class KspAAWorkerAction : WorkAction<KspAAWorkParameter> {
 
 private class NoProcessorProvidersException :
     Exception("KSP failed with exit code: ${KotlinSymbolProcessing.ExitCode.PROCESSING_ERROR}")
+
+/**
+ * Parent of processor classloaders unless [KspGradleConfig.isolateProcessors] is set. Delegates to [kspClassLoader]
+ * and warns once (until [IsolatedClassLoaderCache.clear]) about each class processors load from it that is in neither
+ * [kspApiFiles] nor their own classpath, as processors will no longer see such classes once isolation is the default.
+ */
+private class LeakWarningClassLoader(
+    private val kspClassLoader: ClassLoader,
+    private val kspApiFiles: Set<File>,
+) : ClassLoader(kspClassLoader) {
+    override fun loadClass(name: String, resolve: Boolean): Class<*> {
+        val cls = kspClassLoader.loadClass(name)
+        if (cls.classLoader !== kspClassLoader) return cls
+        val location = cls.protectionDomain.codeSource?.location ?: return cls
+        if (File(location.toURI()) in kspApiFiles) return cls
+        val caller = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).walk { frames ->
+            frames.map { it.declaringClass }.filter { it.classLoader?.parent === this }
+                .filter { it.protectionDomain.codeSource?.location != null }.findFirst().orElse(null)
+        }
+        (caller?.classLoader as? URLClassLoader)?.findResource(name.replace('.', '/') + ".class")?.let { return cls }
+        if (!IsolatedClassLoaderCache.warnedClasses.add(name)) return cls
+        val processorJar = caller?.let { File(it.protectionDomain.codeSource.location.path).name } ?: "A processor"
+        Logging.getLogger(KspAATask::class.java).warn(
+            "w: [ksp] $processorJar uses $name, which is not part of the KSP API. This will fail once processors " +
+                "are isolated from KSP by default; set ksp.classloader.isolateProcessors=true to try it now."
+        )
+        return cls
+    }
+}
 
 internal fun File.isParentOf(childCandidate: File): Boolean {
     val parentPath = Paths.get(this.absolutePath).normalize()

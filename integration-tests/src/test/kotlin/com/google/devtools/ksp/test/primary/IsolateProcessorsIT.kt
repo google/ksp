@@ -41,7 +41,19 @@ class IsolateProcessorsIT {
 
     @Test
     fun processorsSeeKspImplementationByDefault() {
-        Assert.assertTrue(kspOutput().contains("KSPLoader visible: true"))
+        val output = kspOutput()
+        Assert.assertTrue(output.contains("KSPLoader visible: true"))
+        val warning = "test-processor-1.0-SNAPSHOT.jar uses com.google.devtools.ksp.impl.KSPLoader"
+        Assert.assertTrue(output.contains(warning))
+        Assert.assertTrue(output.contains("set ksp.classloader.isolateProcessors=true to try it now."))
+    }
+
+    @Test
+    fun wellBehavedProcessorsAreNotWarned() {
+        File(project.root, "workload/build.gradle.kts").appendText("\nksp { arg(\"probeKsp\", \"false\") }\n")
+        val output = kspOutput()
+        Assert.assertTrue(output.contains("Resolved: Foo"))
+        Assert.assertFalse(output.contains("not part of the KSP API"))
     }
 
     @Test
@@ -49,5 +61,6 @@ class IsolateProcessorsIT {
         val output = kspOutput("-Pksp.classloader.isolateProcessors=true")
         Assert.assertTrue(output.contains("KSPLoader visible: false"))
         Assert.assertTrue(output.contains("Resolved: Foo"))
+        Assert.assertFalse(output.contains("not part of the KSP API"))
     }
 }
