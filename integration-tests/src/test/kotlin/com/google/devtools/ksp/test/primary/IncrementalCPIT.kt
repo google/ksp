@@ -9,6 +9,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 import java.io.File
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import javax.tools.ToolProvider
 
 @RunWith(Parameterized::class)
 class IncrementalCPIT(experimentalPsiResolution: Boolean) {
@@ -49,6 +53,76 @@ class IncrementalCPIT(experimentalPsiResolution: Boolean) {
     )
 
     private val emptyMessage = setOf("w: [ksp] processing done")
+
+    private fun writeJar(file: File, entries: Map<String, ByteArray>) {
+        ZipOutputStream(file.outputStream()).use { zos ->
+            entries.forEach { (name, content) ->
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(content)
+                zos.closeEntry()
+            }
+        }
+    }
+
+    private fun compileClass(pkg: String, name: String): ByteArray {
+        val dir = Files.createTempDirectory("ksp-cp-snapshot-test").toFile()
+        try {
+            val src = File(dir, "$pkg/$name.java").apply {
+                parentFile.mkdirs()
+                writeText("package $pkg; public class $name {}")
+            }
+            val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler())
+            Assert.assertEquals(0, compiler.run(null, null, null, src.path))
+            return File(dir, "$pkg/$name.class").readBytes()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testClasspathSnapshotDataFileCountMismatchRecovery() {
+        val task = ":workload:kspKotlin"
+        val gradleRunner = GradleRunner.create().withProjectDir(project.root)
+            .withArguments(task, "--no-build-cache", "--info")
+        val allSources = emptyMessage + setOf("w: [ksp] p1/K1.kt", "w: [ksp] p1/K2.kt", "w: [ksp] p1/K3.kt")
+
+        // Two same-named jars at different paths: when their contents match, Gradle's
+        // StructureTransformAction deduplicates them to the same output.bin, changing
+        // classpathStructure's file count while `libraries` stays identical (#3334).
+        File(project.root, "workload/build.gradle.kts").appendText(
+            "\ndependencies { implementation(files(\"dirA/classes.jar\", \"dirB/classes.jar\")) }\n"
+        )
+        val jar1 = File(project.root, "workload/dirA/classes.jar").apply { parentFile.mkdirs() }
+        val jar2 = File(project.root, "workload/dirB/classes.jar").apply { parentFile.mkdirs() }
+        val manifest = "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\n".toByteArray()
+        val extraClass = "p2/Extra.class" to compileClass("p2", "Extra")
+        writeJar(jar1, mapOf(manifest))
+        writeJar(jar2, mapOf(manifest, extraClass))
+
+        val initial = gradleRunner.build()
+        Assert.assertEquals(TaskOutcome.SUCCESS, initial.task(task)?.outcome)
+
+        // Shrink: dirB/classes.jar now matches dirA/classes.jar (allDataFiles shrinks by 1).
+        writeJar(jar2, mapOf(manifest))
+        val afterShrink = gradleRunner.build()
+        Assert.assertEquals(TaskOutcome.SUCCESS, afterShrink.task(task)?.outcome)
+        Assert.assertTrue(afterShrink.output.contains("[ksp] Classpath snapshot data file count changed"))
+        Assert.assertEquals(allSources, afterShrink.output.lines().filter { it.startsWith("w: [ksp]") }.toSet())
+
+        // Expand: dirB/classes.jar diverges again (allDataFiles grows by 1).
+        writeJar(jar2, mapOf(manifest, extraClass))
+        val afterExpand = gradleRunner.build()
+        Assert.assertEquals(TaskOutcome.SUCCESS, afterExpand.task(task)?.outcome)
+        Assert.assertTrue(afterExpand.output.contains("[ksp] Classpath snapshot data file count changed"))
+        Assert.assertEquals(allSources, afterExpand.output.lines().filter { it.startsWith("w: [ksp]") }.toSet())
+
+        // Incremental processing should resume normally after recovery.
+        File(project.root, "l2/src/main/kotlin/p1/L2.kt").appendText("\n{ val v100 = 100 }\n")
+        val incremental = gradleRunner.build()
+        Assert.assertEquals(TaskOutcome.SUCCESS, incremental.task(task)?.outcome)
+        val dirties = incremental.output.lines().filter { it.startsWith("w: [ksp]") }.toSet()
+        Assert.assertEquals(emptyMessage + setOf("w: [ksp] p1/K1.kt", "w: [ksp] p1/K2.kt"), dirties)
+    }
 
     @Test
     fun testCorruptedClasspathSnapshotRecovery() {

@@ -411,7 +411,8 @@ internal fun findClasspathChanges(
             ClasspathSnapshot.ClasspathSnapshotFactory.getEmptySnapshot()
         }
     }
-    val previousAndCurrentDataFiles = lazy { loadedPrevious.getAllDataFiles() + allDataFiles }
+    val previousDataFiles = loadedPrevious.getAllDataFiles()
+    val previousAndCurrentDataFiles = lazy { previousDataFiles + allDataFiles }
     val allChangesRecognized = changedFiles.all {
         val extension = it.extension
         if (extension.isEmpty() || extension == "kt" || extension == "java" || extension == "jar" ||
@@ -422,7 +423,17 @@ internal fun findClasspathChanges(
         // if not a directory, Java source file, jar, or class, it has to be a structure file, in order to understand changes
         it in previousAndCurrentDataFiles.value
     }
-    val previousSnapshot = if (allChangesRecognized) {
+    // ClasspathSnapshot.diff checks that both snapshots have the same number of structure files, which can
+    // diverge even when `libs` is unchanged (e.g. identical transform outputs collapsing in `allDataFiles`,
+    // or a classpath directory appearing/disappearing). Fall back to a full rebuild in that case.
+    val hasMatchingDataFileCount = previousDataFiles.size == allDataFiles.size
+    if (allChangesRecognized && !hasMatchingDataFileCount && previousDataFiles.isNotEmpty()) {
+        logger.info(
+            "[ksp] Classpath snapshot data file count changed " +
+                "(${previousDataFiles.size} -> ${allDataFiles.size}). Performing a full rebuild."
+        )
+    }
+    val previousSnapshot = if (allChangesRecognized && hasMatchingDataFileCount) {
         loadedPrevious
     } else {
         ClasspathSnapshot.ClasspathSnapshotFactory.getEmptySnapshot()
