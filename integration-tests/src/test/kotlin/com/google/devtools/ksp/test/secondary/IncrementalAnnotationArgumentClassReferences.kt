@@ -121,50 +121,46 @@ class IncrementalAnnotationArgumentClassReferences(experimentalPsiResolution: Bo
 
     /**
      * Both `:upstream` and `:downstream` apply the same processor, so they resolve an identical
-     * processor classpath. By default (caching enabled) they must share a single processor
-     * classloader; with `-Pksp.classloader.cache.processors=false` each gets its own.
+     * processor classpath. By default (unset) and with `-Pksp.classloader.cache.processors=true`
+     * they must share a single processor classloader; with `-Pksp.classloader.cache.processors=false`
+     * each gets its own.
      *
      * Also asserts that caching does not change what the processor does.
      *
-     * Reuse and output parity are asserted from the same pair of builds rather than split across
-     * two tests: each build of this project is expensive, and sharing them costs two builds
-     * instead of four. Worth splitting if this fixture ever becomes cheap to build.
+     * Reuse and output parity are asserted from the same three builds rather than split across
+     * separate tests: each build of this project is expensive, and sharing them avoids repeating
+     * them. Worth splitting if this fixture ever becomes cheap to build.
      */
     @Test
     fun testProcessorClassloaderCaching() {
         val gradleRunner = GradleRunner.create().withProjectDir(project.root)
 
-        fun build(cacheEnabled: Boolean? = null) = gradleRunner
-            .withArguments(
-                listOfNotNull(
-                    CLEAN,
-                    ASSEMBLE,
-                    cacheEnabled?.let { "-Pksp.classloader.cache.processors=$it" }
+        fun build(cacheEnabled: Boolean?, expectedLoaders: Int): List<String> {
+            val result = gradleRunner
+                .withArguments(
+                    listOfNotNull(
+                        CLEAN,
+                        ASSEMBLE,
+                        cacheEnabled?.let { "-Pksp.classloader.cache.processors=$it" }
+                    )
                 )
+                .build()
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(KSP_KOTLIN)?.outcome)
+            val loaders = result.output.lines().filter { it.startsWith(LOADER_LABEL) }.toSet()
+            Assert.assertEquals(
+                "expected $expectedLoaders processor classloader(s) for cacheEnabled=$cacheEnabled, got $loaders",
+                expectedLoaders,
+                loaders.size
             )
-            .build()
+            return result.output.lines().filter { it.startsWith(PROCESSOR_LABEL) }
+        }
 
-        val defaultBuild = build()
-        val defaultLoaders = defaultBuild.output.lines().filter { it.startsWith(LOADER_LABEL) }.toSet()
-        val defaultProcessed = defaultBuild.output.lines().filter { it.startsWith(PROCESSOR_LABEL) }
-        Assert.assertEquals(TaskOutcome.SUCCESS, defaultBuild.task(KSP_KOTLIN)?.outcome)
-        Assert.assertEquals(
-            "expected a single shared processor classloader by default, got $defaultLoaders",
-            1,
-            defaultLoaders.size
-        )
-
-        val off = build(false)
-        val offLoaders = off.output.lines().filter { it.startsWith(LOADER_LABEL) }.toSet()
-        val offProcessed = off.output.lines().filter { it.startsWith(PROCESSOR_LABEL) }
-        Assert.assertEquals(TaskOutcome.SUCCESS, off.task(KSP_KOTLIN)?.outcome)
-        Assert.assertEquals(
-            "expected one processor classloader per module when disabled, got $offLoaders",
-            2,
-            offLoaders.size
-        )
+        val defaultProcessed = build(cacheEnabled = null, expectedLoaders = 1)
+        val offProcessed = build(cacheEnabled = false, expectedLoaders = 2)
+        val onProcessed = build(cacheEnabled = true, expectedLoaders = 1)
 
         // Caching the classloader must not change processing behaviour.
         Assert.assertEquals(offProcessed, defaultProcessed)
+        Assert.assertEquals(offProcessed, onProcessed)
     }
 }
