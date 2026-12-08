@@ -194,7 +194,6 @@ registerPublishedMetadataTask(
 
 abstract class WriteVersionSrcTask : DefaultTask() {
     @get:Input abstract val kspVersion: Property<String>
-    @get:Input abstract val coroutinesVersion: Property<String>
 
     @get:OutputDirectory abstract val outputSrcDir: DirectoryProperty
 
@@ -208,7 +207,6 @@ abstract class WriteVersionSrcTask : DefaultTask() {
                 """
             package com.google.devtools.ksp.gradle
             val KSP_VERSION = "${kspVersion.get()}"
-            val KSP_COROUTINES_VERSION = "${coroutinesVersion.get()}"
             """
                     .trimIndent()
             )
@@ -218,7 +216,6 @@ abstract class WriteVersionSrcTask : DefaultTask() {
 val writeVersionSrcTask =
     tasks.register<WriteVersionSrcTask>("generateKSPVersions") {
         kspVersion = version.toString()
-        coroutinesVersion = libs.versions.aa.coroutines.get()
         outputSrcDir = layout.buildDirectory.dir("generated/ksp-versions")
     }
 
