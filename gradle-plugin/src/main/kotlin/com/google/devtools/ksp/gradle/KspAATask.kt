@@ -230,11 +230,31 @@ abstract class KspAATask @Inject constructor(
             ).apply {
                 isTransitive = false
             }
+            // Opt-in: load processors next to KSP instead of under it.
+            val isolateProcessors = project.providers
+                .gradleProperty("ksp.classloader.isolateProcessors")
+                .map { it.toBoolean() }
+                .getOrElse(false)
+            // Processors cannot see KSP's libraries then, so KSP can use the Analysis API with its real package names.
+            val kspAAIsolatedDepCfg = project.configurations.detachedConfiguration(
+                project.dependencies.create("${KspGradleSubplugin.KSP_GROUP_ID}:symbol-processing-aa:$KSP_VERSION"),
+            ).apply {
+                // Both come from kspApiDepCfg, which is shared with processors.
+                exclude(mapOf("group" to "org.jetbrains.kotlin"))
+                exclude(mapOf("group" to KspGradleSubplugin.KSP_GROUP_ID, "module" to "symbol-processing-api"))
+            }
             val incomingProcessors = processorClasspath.incoming.artifactView { }.files
             val kspTaskProvider = project.tasks.register(kspTaskName, KspAATask::class.java) { kspAATask ->
                 kspAATask.usesService(isolatedClassLoaderCacheBuildServiceProvider)
                 kspAATask.isolatedClassLoaderCacheBuildService.set(isolatedClassLoaderCacheBuildServiceProvider)
-                kspAATask.kspClasspath.from(kspAADepCfg.incoming.artifactView { }.files)
+                if (isolateProcessors) {
+                    kspAATask.kspClasspath.from(
+                        kspAAIsolatedDepCfg.incoming.artifactView { }.files,
+                        kspApiDepCfg.incoming.artifactView { }.files,
+                    )
+                } else {
+                    kspAATask.kspClasspath.from(kspAADepCfg.incoming.artifactView { }.files)
+                }
                 kspAATask.kspApiClasspath.from(kspApiDepCfg.incoming.artifactView { }.files)
                 kspAATask.kspConfig.let { cfg ->
                     cfg.processorClasspath.from(incomingProcessors)
@@ -518,13 +538,7 @@ abstract class KspAATask @Inject constructor(
                             .map { it.toBoolean() }
                             .orElse(false)
                     )
-                    // Opt-in: load processors next to KSP instead of under it.
-                    cfg.isolateProcessors.value(
-                        project.providers
-                            .gradleProperty("ksp.classloader.isolateProcessors")
-                            .map { it.toBoolean() }
-                            .orElse(false)
-                    )
+                    cfg.isolateProcessors.value(isolateProcessors)
                     // TODO: pass targets of common
                 }
             }
@@ -780,7 +794,9 @@ abstract class KspGradleConfig @Inject constructor() {
 
     /**
      * Whether processors are loaded in a sibling of KSP's classloader that shares only the KSP API
-     * and kotlin-stdlib with it, rather than in a child of KSP's classloader.
+     * and kotlin-stdlib with it, rather than in a child of KSP's classloader. KSP then runs from
+     * `symbol-processing-aa`, whose libraries keep their real package names, instead of
+     * `symbol-processing-aa-embeddable`.
      *
      * Like [cacheProcessorClassloader], it only changes how classes are loaded, hence [Internal].
      */

@@ -20,13 +20,21 @@ package com.google.devtools.ksp.test.primary
 import com.google.devtools.ksp.test.fixtures.TemporaryTestProject
 import org.gradle.testkit.runner.GradleRunner
 import org.junit.Assert
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
 
 class IsolateProcessorsIT {
     @Rule
     @JvmField
     val project = TemporaryTestProject("isolate-processors", "test-processor", experimentalPsiResolution = false)
+
+    @Before
+    fun useNewerGuavaThanKsp() {
+        File(project.root, "test-processor/build.gradle.kts")
+            .appendText("\ndependencies { implementation(\"com.google.guava:guava:33.4.0-jre\") }\n")
+    }
 
     private fun kspOutput(vararg args: String): String =
         GradleRunner.create().withProjectDir(project.root).withArguments(":workload:kspKotlin", *args).build().output
@@ -38,6 +46,8 @@ class IsolateProcessorsIT {
 
     @Test
     fun isolatedProcessorsDoNotSeeKspImplementation() {
-        Assert.assertTrue(kspOutput("-Pksp.classloader.isolateProcessors=true").contains("KSPLoader visible: false"))
+        val output = kspOutput("-Pksp.classloader.isolateProcessors=true")
+        Assert.assertTrue(output.contains("KSPLoader visible: false"))
+        Assert.assertTrue(output.contains("Resolved: Foo"))
     }
 }

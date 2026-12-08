@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 
+import com.google.common.collect.ImmutableListMultimap
+import com.google.devtools.ksp.getClassDeclarationByName
 import com.google.devtools.ksp.processing.*
 import com.google.devtools.ksp.symbol.KSAnnotated
 
@@ -27,6 +29,9 @@ class TestProcessor(private val logger: KSPLogger) : SymbolProcessor {
             false
         }
         logger.warn("KSPLoader visible: $visible")
+        // Missing from KSP's Guava 33.2.0, so this throws NoSuchMethodError unless the processor's Guava is used.
+        ImmutableListMultimap.builderWithExpectedKeys<String, String>(1)
+        logger.warn("Resolved: ${resolver.getClassDeclarationByName("Foo")?.qualifiedName?.asString()}")
         return emptyList()
     }
 }
