@@ -180,7 +180,7 @@ abstract class KspAATask @Inject constructor(
         }
 
         // Materialize the build service so Gradle invokes its close() at the end of the build
-        // and closes/clears the cached classloaders in IsolatedClassLoaderCache.
+        // and closes/clears the cached processor classloaders in IsolatedClassLoaderCache.
         isolatedClassLoaderCacheBuildService.get()
 
         val workerQueue = workerExecutor.noIsolation()
