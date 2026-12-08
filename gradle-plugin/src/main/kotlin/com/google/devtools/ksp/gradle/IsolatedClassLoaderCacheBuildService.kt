@@ -84,9 +84,13 @@ object IsolatedClassLoaderCache {
      */
     internal val kspImplCache = ConcurrentHashMap<Pair<List<String>, List<String>>, URLClassLoader>()
 
+    /** Names of the non-API KSP classes processors were already warned about in this build. */
+    internal val warnedClasses: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     fun clear() {
         val classLoaders = processorCache.values.toList()
         processorCache.clear()
+        warnedClasses.clear()
         classLoaders.forEach { classLoader ->
             try {
                 classLoader.close()
