@@ -38,15 +38,28 @@ internal data class ProcessorClassLoaderKey(
 )
 
 object IsolatedClassLoaderCache {
+    /**
+     * Daemon-scoped cache of KSP runtime classloaders, keyed by the KSP classpath.
+     *
+     * Kept alive across builds in the same Gradle daemon: KSP's runtime jars come from immutable
+     * Maven caches and the bundled Analysis API / relocated coroutines runtime spawns daemon-lived
+     * dispatcher threads (see #2817 / KT-84152), so closing and recreating this loader on every
+     * build leaks Metaspace in a reused daemon.
+     */
     val cache = ConcurrentHashMap<String, URLClassLoader>()
 
     /**
-     * Cache of processor classloaders, keyed by the KSP classpath plus the processor classpath.
+     * Build-scoped cache of processor classloaders, keyed by the KSP classpath plus the processor
+     * classpath.
      *
      * In large multi-module builds the same processor jars are used by many modules. Creating (and
      * discarding) a [URLClassLoader] per module forces those classes to be re-loaded, re-verified
      * and re-JITted for every module, which is pure overhead. Reusing the loader keeps the JIT
      * profile warm across modules.
+     *
+     * Cleared and closed at the end of each build by [IsolatedClassLoaderCacheBuildService.close]
+     * so local processor jars are not locked across builds on Windows, edits to local processors
+     * take effect on the next build, and processor static state does not leak across builds.
      *
      * Enabled by default and configurable via the `ksp.classloader.cache.processors` Gradle
      * property. Because reusing a loader keeps processor classes and any static state they hold
@@ -56,10 +69,8 @@ object IsolatedClassLoaderCache {
     internal val processorCache = ConcurrentHashMap<ProcessorClassLoaderKey, URLClassLoader>()
 
     fun clear() {
-        // Close child processor classloaders before their parent KSP classloaders.
-        val classLoaders = processorCache.values.toList() + cache.values.toList()
+        val classLoaders = processorCache.values.toList()
         processorCache.clear()
-        cache.clear()
         classLoaders.forEach { classLoader ->
             try {
                 classLoader.close()
