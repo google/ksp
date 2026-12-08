@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
+
 package com.google.devtools.ksp.impl
 
 import com.google.devtools.ksp.IncrementalContextLoggingOptions
@@ -40,10 +42,15 @@ import com.google.devtools.ksp.symbol.Origin
 import com.intellij.psi.PsiJavaFile
 import com.intellij.util.containers.MultiMap
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
+import org.jetbrains.kotlin.analysis.api.KaImplementationDetail
+import org.jetbrains.kotlin.analysis.api.KaSession
+import org.jetbrains.kotlin.analysis.api.fir.symbols.KaFirSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaFunctionSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaJavaFieldSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolOrigin
 import org.jetbrains.kotlin.analysis.api.symbols.markers.KaDeclarationContainerSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.typeParameters
 import org.jetbrains.kotlin.analysis.api.types.KaCapturedType
@@ -56,6 +63,7 @@ import org.jetbrains.kotlin.analysis.api.types.KaIntersectionType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.KaTypeParameterType
 import org.jetbrains.kotlin.analysis.api.types.symbol
+import org.jetbrains.kotlin.fir.symbols.impl.FirCallableSymbol
 import org.jetbrains.kotlin.incremental.IncrementalCompilationContext
 import org.jetbrains.kotlin.incremental.LookupStorage
 import org.jetbrains.kotlin.incremental.LookupSymbol
@@ -65,6 +73,9 @@ import org.jetbrains.kotlin.incremental.components.Position
 import org.jetbrains.kotlin.incremental.components.ScopeKind
 import org.jetbrains.kotlin.incremental.storage.FileToPathConverter
 import org.jetbrains.kotlin.incremental.update
+import org.jetbrains.kotlin.load.kotlin.JvmPackagePartSource
+import org.jetbrains.kotlin.name.FqName
+import org.jetbrains.kotlin.name.Name
 import java.io.File
 import java.io.Writer
 
@@ -422,6 +433,40 @@ class IncrementalContextAA(
         }
     }
 
+    /**
+     * Resolves package-scope lookups recorded by FIR during this run and maps any library top-level callables
+     * (functions, properties, const vals) to their containing JVM facade and multifile-part class names.
+     *
+     * Must be called on the JVM processing thread after all rounds and `finish()`, while the Analysis API session is
+     * still alive, and before [updateCachesAndOutputs].
+     */
+    fun recordLibraryTopLevelLookups(tracker: DualLookupTracker) {
+        if (!isIncremental) return
+        val entries = tracker.packageLookups.entrySet().map { it.key to it.value.toList() }
+        if (entries.isEmpty()) return
+
+        analyze {
+            for ((lookupSymbol, files) in entries) {
+                val name = Name.identifierIfValid(lookupSymbol.name) ?: continue
+                val facadeFqns = try {
+                    mutableSetOf<String>().also { fqns ->
+                        findTopLevelCallables(FqName(lookupSymbol.scope), name).forEach { callable ->
+                            fqns.addAll(libraryJvmFacadeClassNames(callable))
+                        }
+                    }
+                } catch (_: Exception) {
+                    continue
+                }
+                if (facadeFqns.isEmpty()) continue
+                for (filePath in files) {
+                    for (fqn in facadeFqns) {
+                        recordSourceClassLookup(filePath, fqn)
+                    }
+                }
+            }
+        }
+    }
+
     private fun logLookupGraph(lookupRecords: Map<String, List<String>>) {
         if (!loggingOptions.incrementalLoggingEnabled) {
             return
@@ -480,6 +525,26 @@ internal fun recordLookupForGetAllFunctions(supers: List<KaType>) =
 internal fun recordGetSealedSubclasses(classDeclaration: KSClassDeclaration) {
     if (classDeclaration.origin == Origin.KOTLIN) {
         ResolverAAImpl.instance.incrementalContext.recordGetSealedSubclasses(classDeclaration)
+    }
+}
+
+internal val KaSymbol.isFromLibrary: Boolean
+    get() = origin == KaSymbolOrigin.LIBRARY || origin == KaSymbolOrigin.JAVA_LIBRARY
+
+/**
+ * Returns the JVM class FQN(s) (facade class, plus multifile-part class for `@JvmMultifileClass`) declaring a
+ * top-level library callable [symbol], or empty if [symbol] is not from a library or has no JVM class.
+ */
+@OptIn(KaExperimentalApi::class, KaImplementationDetail::class)
+internal fun KaSession.libraryJvmFacadeClassNames(symbol: KaCallableSymbol): Set<String> {
+    if (!symbol.isFromLibrary) return emptySet()
+    return buildSet {
+        symbol.containingJvmClassName?.let { add(it) }
+        // For @JvmMultifileClass, containingJvmClassName is the facade class (e.g. CollectionsKt),
+        // while KAPT may also report the part class (e.g. CollectionsKt__CollectionsKt).
+        val partSource = ((symbol as? KaFirSymbol<*>)?.firSymbol as? FirCallableSymbol<*>)
+            ?.containerSource as? JvmPackagePartSource
+        partSource?.classId?.asFqNameString()?.let { add(it) }
     }
 }
 

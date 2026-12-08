@@ -254,6 +254,44 @@ class IncrementalCPIT(experimentalPsiResolution: Boolean) {
     }
 
     @Test
+    fun testTopLevelFunctionAndConstChanges() {
+        val gradleRunner = GradleRunner.create().withProjectDir(project.root)
+
+        val topConst = File(project.root, "l1/src/main/kotlin/p1/TopConst1.kt")
+        topConst.writeText("package p1\n\nconst val MyTopConst1 = \"v1\"\n")
+        File(project.root, "workload/src/main/kotlin/p1/K4.kt").writeText(
+            """
+            package p1
+
+            annotation class MyAnno(val s: String)
+
+            @MyAnno(MyTopConst1)
+            open class K4 {
+                val v = MyTopFunc1()
+            }
+            """.trimIndent()
+        )
+
+        gradleRunner.withArguments("clean", "assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:assemble")?.outcome)
+        }
+
+        File(project.root, "l1/src/main/kotlin/p1/TopFunc1.kt").writeText("package p1\n\nfun MyTopFunc1(): String = \"\"")
+        gradleRunner.withArguments("assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:kspKotlin")?.outcome)
+            val dirties = result.output.lines().filter { it.startsWith("w: [ksp]") }.toSet()
+            Assert.assertEquals(emptyMessage + setOf("w: [ksp] p1/K4.kt"), dirties)
+        }
+
+        topConst.writeText("package p1\n\nconst val MyTopConst1 = \"v2\"\n")
+        gradleRunner.withArguments("assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:kspKotlin")?.outcome)
+            val dirties = result.output.lines().filter { it.startsWith("w: [ksp]") }.toSet()
+            Assert.assertEquals(emptyMessage + setOf("w: [ksp] p1/K4.kt"), dirties)
+        }
+    }
+
+    @Test
     fun toggleIncrementalFlagsWithConfigurationCache() {
         toggleFlags("--configuration-cache")
     }
