@@ -135,7 +135,9 @@ class IncrementalAnnotationArgumentClassReferences(experimentalPsiResolution: Bo
     fun testProcessorClassloaderCaching() {
         val gradleRunner = GradleRunner.create().withProjectDir(project.root)
 
-        fun build(cacheEnabled: Boolean?, expectedLoaders: Int): List<String> {
+        data class RunResult(val loaders: Set<String>, val processed: List<String>)
+
+        fun build(cacheEnabled: Boolean?, expectedLoaders: Int): RunResult {
             val result = gradleRunner
                 .withArguments(
                     listOfNotNull(
@@ -152,15 +154,23 @@ class IncrementalAnnotationArgumentClassReferences(experimentalPsiResolution: Bo
                 expectedLoaders,
                 loaders.size
             )
-            return result.output.lines().filter { it.startsWith(PROCESSOR_LABEL) }
+            return RunResult(loaders, result.output.lines().filter { it.startsWith(PROCESSOR_LABEL) })
         }
 
-        val defaultProcessed = build(cacheEnabled = null, expectedLoaders = 1)
-        val offProcessed = build(cacheEnabled = false, expectedLoaders = 2)
-        val onProcessed = build(cacheEnabled = true, expectedLoaders = 1)
+        val defaultRun = build(cacheEnabled = null, expectedLoaders = 1)
+        val offRun = build(cacheEnabled = false, expectedLoaders = 2)
+        val onRun = build(cacheEnabled = true, expectedLoaders = 1)
 
         // Caching the classloader must not change processing behaviour.
-        Assert.assertEquals(offProcessed, defaultProcessed)
-        Assert.assertEquals(offProcessed, onProcessed)
+        Assert.assertEquals(offRun.processed, defaultRun.processed)
+        Assert.assertEquals(offRun.processed, onRun.processed)
+
+        // The cache is build-scoped: loaders must be closed and cleared when a build finishes so
+        // they do not leak across builds or keep processor jars locked on Windows.
+        Assert.assertNotEquals(
+            "expected processor classloader cache to be cleared between builds, got ${defaultRun.loaders}",
+            defaultRun.loaders,
+            onRun.loaders
+        )
     }
 }
