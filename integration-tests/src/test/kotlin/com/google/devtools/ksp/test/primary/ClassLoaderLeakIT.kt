@@ -21,6 +21,7 @@ import com.google.devtools.ksp.test.fixtures.TemporaryTestProject
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -49,6 +50,12 @@ class ClassLoaderLeakIT {
             """.trimIndent() + "\n" + original + "\n" + """
             tasks.register("reportKspState") {
                 doLast {
+                    if (project.hasProperty("triggerGc")) {
+                        repeat(5) {
+                            System.gc()
+                            Thread.sleep(100)
+                        }
+                    }
                     val threads = Thread.getAllStackTraces().keys
                     val kspThreads = threads.filter { t ->
                         t.name == "Periodic tasks thread" ||
@@ -56,11 +63,12 @@ class ClassLoaderLeakIT {
                             t.javaClass.name.startsWith("ksp.") ||
                             (t !== Thread.currentThread() && t.contextClassLoader?.toString()?.contains("project-workload") == true)
                     }
+                    val clId = System.identityHashCode(com.google.devtools.ksp.gradle.KspAATask::class.java.classLoader)
+                    val unloaded = ManagementFactory.getClassLoadingMXBean().unloadedClassCount
                     val metaspaceMb = ManagementFactory.getMemoryPoolMXBeans()
                         .first { it.name == "Metaspace" }
                         .usage.used / (1024 * 1024)
-                    val clId = System.identityHashCode(com.google.devtools.ksp.gradle.KspAATask::class.java.classLoader)
-                    println("KSP_STATE clId=${'$'}clId metaspaceMb=${'$'}metaspaceMb kspThreads=${'$'}{kspThreads.size}")
+                    println("KSP_STATE clId=${'$'}clId kspThreads=${'$'}{kspThreads.size} unloaded=${'$'}unloaded metaspaceMb=${'$'}metaspaceMb")
                     kspThreads.forEach { t ->
                         println("KSP_THREAD=" + t.name + " | class=" + t.javaClass.name + " | ccl=" + t.contextClassLoader)
                     }
@@ -72,6 +80,7 @@ class ClassLoaderLeakIT {
         val runner = GradleRunner.create().withProjectDir(project.root)
 
         val seenClassLoaderIds = mutableSetOf<String>()
+        var initialUnloaded = -1L
         for (iteration in 1..3) {
             generationFile.writeText(iteration.toString())
 
@@ -80,12 +89,15 @@ class ClassLoaderLeakIT {
                 "--no-configuration-cache",
             ).build()
             val stateLine = checkBeforeKsp.output.lines().first { it.startsWith("KSP_STATE ") }
-            val kspThreads = stateLine.substringAfter("kspThreads=").trim().toInt()
+            val kspThreads = stateLine.substringAfter("kspThreads=").substringBefore(" ").trim().toInt()
             assertEquals(
                 "Expected no KSP engine threads surviving before iteration $iteration:\n${checkBeforeKsp.output}",
                 0,
                 kspThreads,
             )
+            if (initialUnloaded < 0L) {
+                initialUnloaded = stateLine.substringAfter("unloaded=").substringBefore(" ").trim().toLong()
+            }
             seenClassLoaderIds.add(stateLine.substringAfter("clId=").substringBefore(" "))
 
             val kspBuild = runner.withArguments(
@@ -99,18 +111,25 @@ class ClassLoaderLeakIT {
         // Verify the test actually triggered new plugin classloaders across iterations.
         assertEquals(3, seenClassLoaderIds.size)
 
-        // Final check after the last KSP build finishes.
+        // Final check after the last KSP build finishes: verify no engine threads remain
+        // and the previous KSP engine/plugin classes were unloaded on GC.
         generationFile.writeText("final")
         val finalCheck = runner.withArguments(
             ":workload:reportKspState",
+            "-PtriggerGc=true",
             "--no-configuration-cache",
         ).build()
         val finalState = finalCheck.output.lines().first { it.startsWith("KSP_STATE ") }
-        val finalThreads = finalState.substringAfter("kspThreads=").trim().toInt()
+        val finalThreads = finalState.substringAfter("kspThreads=").substringBefore(" ").trim().toInt()
         assertEquals(
             "Expected no KSP engine threads surviving after final build:\n${finalCheck.output}",
             0,
             finalThreads,
+        )
+        val unloadedDelta = finalState.substringAfter("unloaded=").substringBefore(" ").trim().toLong() - initialUnloaded
+        assertTrue(
+            "Expected KSP engine/plugin classes to be unloaded after GC (unloadedDelta=$unloadedDelta):\n${finalCheck.output}",
+            unloadedDelta > 1000L,
         )
     }
 
@@ -142,6 +161,10 @@ class ClassLoaderLeakIT {
         // Run 2: reuses configuration cache entry and runs KSP again.
         val build2 = runner.withArguments(":workload:kspKotlin", "--rerun").build()
         assertEquals(TaskOutcome.SUCCESS, build2.task(":workload:kspKotlin")?.outcome)
+        assertTrue(
+            "Expected build2 to reuse configuration cache:\n${build2.output}",
+            build2.output.contains("Reusing configuration cache."),
+        )
 
         // Run 3: verify no KSP engine threads survived after the cached build finished.
         val check = runner.withArguments(":workload:checkKspThreads").build()

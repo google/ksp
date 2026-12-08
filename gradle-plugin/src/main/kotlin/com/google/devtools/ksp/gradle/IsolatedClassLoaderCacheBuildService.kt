@@ -56,6 +56,8 @@ object IsolatedClassLoaderCache {
     fun clear() {
         val engineLoaders = cache.values.toList()
         val processorLoaders = processorCache.values.toList()
+        cache.clear()
+        processorCache.clear()
         engineLoaders.forEach { classLoader ->
             try {
                 val kspLoaderClass = classLoader.loadClass("com.google.devtools.ksp.impl.KSPLoader")
@@ -71,8 +73,6 @@ object IsolatedClassLoaderCache {
                 // Ignore exceptions during cleanup, but we could log them if a logger was available.
             }
         }
-        cache.clear()
-        processorCache.clear()
     }
 }
 

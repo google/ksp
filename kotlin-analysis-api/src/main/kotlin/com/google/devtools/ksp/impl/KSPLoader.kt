@@ -80,17 +80,48 @@ class KSPLoader {
                 }
             }
 
-            runStep {
-                AppExecutorUtil.shutdownApplicationScheduledExecutorService()
-                AppExecutorUtil.getAppScheduledExecutorService().awaitTermination(5, TimeUnit.SECONDS)
+            val threads = activeThreads()
+            val engineClassLoader = KSPLoader::class.java.classLoader
+
+            if (threads.any {
+                    it.name == "Periodic tasks thread" || it.name.startsWith("ApplicationImpl pooled thread")
+                }
+            ) {
+                runStep {
+                    AppExecutorUtil.shutdownApplicationScheduledExecutorService()
+                    AppExecutorUtil.getAppScheduledExecutorService().awaitTermination(5, TimeUnit.SECONDS)
+                }
             }
-            runStep {
-                shutdownDirectByteBufferAllocator()
+            if (threads.any { it.name == "DirectBufferWrapper allocation thread" }) {
+                runStep {
+                    shutdownDirectByteBufferAllocator()
+                }
             }
-            runStep {
-                Dispatchers.shutdown()
+            if (threads.any {
+                    it.javaClass.classLoader === engineClassLoader || it.name == "kotlinx.coroutines.DefaultExecutor"
+                }
+            ) {
+                runStep {
+                    Dispatchers.shutdown()
+                }
             }
             firstError?.let { throw it }
+        }
+
+        private fun activeThreads(): List<Thread> {
+            var root = Thread.currentThread().threadGroup
+            while (root.parent != null) {
+                root = root.parent
+            }
+            var size = root.activeCount() + 16
+            while (true) {
+                val threads = arrayOfNulls<Thread>(size)
+                val count = root.enumerate(threads, true)
+                if (count < size) {
+                    return threads.take(count).filterNotNull()
+                }
+                size *= 2
+            }
         }
 
         private fun shutdownDirectByteBufferAllocator() {
