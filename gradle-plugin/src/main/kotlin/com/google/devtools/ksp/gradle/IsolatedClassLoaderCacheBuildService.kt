@@ -56,7 +56,10 @@ object IsolatedClassLoaderCache {
     internal val processorCache = ConcurrentHashMap<ProcessorClassLoaderKey, URLClassLoader>()
 
     fun clear() {
-        val classLoaders = cache.values + processorCache.values
+        // Close child processor classloaders before their parent KSP classloaders.
+        val classLoaders = processorCache.values.toList() + cache.values.toList()
+        processorCache.clear()
+        cache.clear()
         classLoaders.forEach { classLoader ->
             try {
                 classLoader.close()
@@ -64,8 +67,6 @@ object IsolatedClassLoaderCache {
                 // Ignore exceptions during cleanup, but we could log them if a logger was available.
             }
         }
-        cache.clear()
-        processorCache.clear()
     }
 }
 
