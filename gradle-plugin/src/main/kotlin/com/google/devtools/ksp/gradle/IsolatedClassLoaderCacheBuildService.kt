@@ -27,7 +27,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Both classpaths take part in the identity: a processor classloader delegates to a parent loader
  * built from the KSP classpath, so two modules may resolve the same processor jars while resolving
- * different KSP jars, and those must not share a loader.
+ * different KSP jars, and those must not share a loader. [isolateProcessors] is part of it too, as
+ * it decides whether that parent is KSP's loader or the loader it shares with processors.
  *
  * Modelled as a data class rather than a concatenated string so that the two classpaths cannot be
  * confused with one another, and so no separator has to be reserved.
@@ -35,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal data class ProcessorClassLoaderKey(
     val kspClasspath: List<String>,
     val processorClasspath: List<String>,
+    val isolateProcessors: Boolean,
 )
 
 object IsolatedClassLoaderCache {
@@ -53,8 +55,18 @@ object IsolatedClassLoaderCache {
      */
     internal val processorCache = ConcurrentHashMap<ProcessorClassLoaderKey, URLClassLoader>()
 
+    /**
+     * Cache of loaders over the KSP API and kotlin-stdlib, keyed by that classpath. With the
+     * `ksp.classloader.isolateProcessors` Gradle property, such a loader is the parent of both KSP's
+     * loader (from [kspImplCache]) and processor loaders, instead of KSP's loader (from [cache]).
+     */
+    internal val sharedCache = ConcurrentHashMap<List<String>, URLClassLoader>()
+
+    /** Cache of KSP loaders whose parent is from [sharedCache], keyed by the API and the rest of KSP's classpath. */
+    internal val kspImplCache = ConcurrentHashMap<Pair<List<String>, List<String>>, URLClassLoader>()
+
     fun clear() {
-        val classLoaders = cache.values + processorCache.values
+        val classLoaders = cache.values + processorCache.values + sharedCache.values + kspImplCache.values
         classLoaders.forEach { classLoader ->
             try {
                 classLoader.close()
@@ -64,6 +76,8 @@ object IsolatedClassLoaderCache {
         }
         cache.clear()
         processorCache.clear()
+        sharedCache.clear()
+        kspImplCache.clear()
     }
 }
 
