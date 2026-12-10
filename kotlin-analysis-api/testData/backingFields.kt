@@ -50,6 +50,7 @@
 // lib.NormalClass.Companion.static_noBackingVal: false
 // lib.NormalClass.Companion.static_noBackingVar: false
 // lib.NormalClass.Companion.static_withBackingAndGetter: true
+// lib.NormalClass.delegated: false
 // lib.NormalClass.jvmField_withBacking: true
 // lib.NormalClass.lateinit_var: true
 // lib.NormalClass.value: true
@@ -60,6 +61,7 @@
 // lib.NormalClass.variable_Param: true
 // lib.NormalClass.variable_noBacking: false
 // lib.NormalClass.variable_withBacking: true
+// lib.delegated: false
 // lib.lateinit_var: true
 // lib.value: true
 // lib.value_noBacking: false
@@ -99,6 +101,7 @@
 // main.NormalClass.Companion.static_noBackingVal: false
 // main.NormalClass.Companion.static_noBackingVar: false
 // main.NormalClass.Companion.static_withBackingAndGetter: true
+// main.NormalClass.delegated: false
 // main.NormalClass.lateinit_var: true
 // main.NormalClass.value: true
 // main.NormalClass.value_Param: true
@@ -108,6 +111,7 @@
 // main.NormalClass.variable_Param: true
 // main.NormalClass.variable_noBacking: false
 // main.NormalClass.variable_withBacking: true
+// main.delegated: false
 // main.lateinit_var: true
 // main.value: true
 // main.value_noBacking: false
@@ -133,6 +137,7 @@ val value_withBacking: String = ""
 var variable_withBacking: String? = null
     get() = field
 lateinit var lateinit_var: String
+val delegated: String by lazy { "" }
 
 data class DataClass(
     val value_Param: String,
@@ -157,6 +162,7 @@ class NormalClass(
         get() = field
     val jvmField_withBacking: String = ""
     lateinit var lateinit_var: String
+    val delegated: String by lazy { "" }
 
     companion object {
         @JvmStatic
@@ -256,6 +262,7 @@ val value_withBacking: String = ""
 var variable_withBacking: String? = null
     get() = field
 lateinit var lateinit_var: String
+val delegated: String by lazy { "" }
 
 data class DataClass(
     val value_Param: String,
@@ -279,6 +286,7 @@ class NormalClass(
     var variable_withBacking: String? = null
         get() = field
     lateinit var lateinit_var: String
+    val delegated: String by lazy { "" }
 
     companion object {
         @JvmStatic
