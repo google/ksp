@@ -177,6 +177,10 @@ class KSPropertyDeclarationImpl private constructor(internal val ktPropertySymbo
         if (origin == Origin.KOTLIN_LIB || origin == Origin.JAVA_LIB) {
             when {
                 ktPropertySymbol.receiverParameter != null -> false
+                // Delegated properties do not have a backing field; KaPropertySymbol.hasBackingField
+                // reports true for JVM libraries because JvmPropertySignature.hasField() matches
+                // the $delegate field.
+                ktPropertySymbol.isDelegated -> false
                 ktPropertySymbol.initializer is KaConstantInitializerValue -> true
                 (ktPropertySymbol as? KaKotlinPropertySymbol)?.isLateInit == true -> true
                 ktPropertySymbol.modality == KaSymbolModality.ABSTRACT -> false
