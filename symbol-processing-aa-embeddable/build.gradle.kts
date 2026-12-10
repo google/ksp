@@ -34,36 +34,34 @@ tasks.withType(Jar::class.java).configureEach {
 
 val prefixesToRelocate =
     listOf(
-            "com.fasterxml.",
-            "org.codehaus.",
-            "com.github.benmanes.caffeine.",
-            "com.google.common.",
-            "com.google.devtools.ksp.common.",
-            "com.google.errorprone.",
-            "com.google.gwt.",
-            "com.google.j2objc.",
-            "com.google.thirdparty.",
-            "com.intellij.",
-            "com.sun.jna.",
-            "gnu.trove.",
-            "io.opentelemetry.api.",
-            "it.unimi.dsi.",
-            "javaslang.",
-            "kotlinx.collections.immutable.",
-            "kotlinx.serialization.",
-            "kotlinx.coroutines.",
-            "_COROUTINE.",
-            "org.apache.log4j.",
-            "org.checkerframework.",
-            "org.intellij.",
-            "org.jetbrains.",
-            "org.jdom.",
-            "org.picocontainer.",
-            "one.util.",
-            "net.jpountz.",
-            "net.rubygrapefruit.",
-            "FirNativeForwardDeclarationGetClassCallChecker",
-        )
+        "com.fasterxml.",
+        "org.codehaus.",
+        "com.github.benmanes.caffeine.",
+        "com.google.common.",
+        "com.google.devtools.ksp.common.",
+        "com.google.errorprone.",
+        "com.google.gwt.",
+        "com.google.j2objc.",
+        "com.google.thirdparty.",
+        "com.intellij.",
+        "com.sun.jna.",
+        "gnu.trove.",
+        "io.opentelemetry.api.",
+        "it.unimi.dsi.",
+        "javaslang.",
+        "kotlinx.collections.immutable.",
+        "kotlinx.serialization.",
+        "kotlinx.coroutines.",
+        "_COROUTINE.",
+        "org.checkerframework.",
+        "org.intellij.",
+        "org.jetbrains.",
+        "org.picocontainer.",
+        "one.util.",
+        "net.jpountz.",
+        "net.rubygrapefruit.",
+        "FirNativeForwardDeclarationGetClassCallChecker",
+    )
         .map {
             Pair(it, "ksp." + it)
         }
@@ -156,36 +154,42 @@ tasks.withType(ShadowJar::class.java).configureEach {
     mergeServiceFiles()
     exclude("META-INF/compiler.version")
     exclude("META-INF/*.kotlin_module")
+    exclude("**/module-info.class")
     exclude("javax/**")
 
     this.transform(AAServiceTransformer())
 
     // All bundled dependencies should be renamed.
     doLast {
+        val multiReleasePrefix = Regex("^META-INF/versions/\\d+/")
         val validationErrors = mutableListOf<String>()
         archiveFile.get().asFile.let { file ->
             ZipFile(file).use { zipFile ->
-                val unrelocatedClasses =
+                val invalidClasses =
                     zipFile
                         .entries()
                         .asSequence()
                         .map { it.name }
-                        .filter {
-                            it.endsWith(".class") &&
-                                // Explicitly blocked packages should never be included (takes
-                                // precedence over allowed).
-                                // Not explicitly allowed packages should never be included.
-                                (blockedPackages.contains(it) || !allowedPackages.contains(it))
+                        .filter { entryName ->
+                            if (!entryName.endsWith(".class")) return@filter false
+
+                            // Strip the META-INF prefix to prevent blocked classes from being nested under that prefix.
+                            val normalized = entryName.replaceFirst(multiReleasePrefix, "")
+
+                            // Explicitly blocked packages should never be included (takes
+                            // precedence over allowed).
+                            // Not explicitly allowed packages should never be included.
+                            blockedPackages.contains(normalized) || !allowedPackages.contains(normalized)
                         }
                         .toList()
 
-                validationErrors.addAll(unrelocatedClasses)
+                validationErrors.addAll(invalidClasses)
             }
         }
 
         if (validationErrors.isNotEmpty()) {
             error(
-                "Detected unrelocated classes that may cause conflicts: ${System.lineSeparator()}" +
+                "Detected unrelocated or blocked classes: ${System.lineSeparator()}" +
                     validationErrors.joinToString(System.lineSeparator())
             )
         }
@@ -205,12 +209,11 @@ fun String.replaceWithKsp() =
 val depSourceDir: Provider<Directory> = layout.buildDirectory.dir("source-jar")
 
 val validPaths =
-    prefixesToRelocate.map {
-        it.second.split('.').filter { it.isNotEmpty() }.joinToString("/")
+    prefixesToRelocate.map { prefix ->
+        prefix.second.split('.').filter { it.isNotEmpty() }.joinToString("/")
     } +
         listOf(
             "com/google/devtools/ksp",
-            "META-INF",
             "ksp/FirNativeForwardDeclarationGetClassCallChecker.class",
             "org/checkerframework/checker/nullness/compatqual/NonNullDecl.class",
             "org/checkerframework/checker/nullness/compatqual/NullableDecl.class",
@@ -240,7 +243,7 @@ class Trie(paths: List<String>) {
         var p: TrieNode? = null
         for (d in s.split("/")) {
             p =
-                m.get(Pair(p, d))?.also {
+                m[Pair(p, d)]?.also {
                     if (it in terminals) return true
                 } ?: return false
         }
@@ -249,7 +252,25 @@ class Trie(paths: List<String>) {
 }
 
 val allowedPackages = Trie(validPaths)
-val blockedPackages = Trie(listOf("ksp/org/apache/log4j/jdbc"))
+val blockedPackageList = listOf("org/apache/log4j", "org/jdom")
+val blockedPackages =
+    Trie(
+        blockedPackageList.flatMap {
+            listOf(
+                it,
+                "ksp/$it",
+            )
+        }
+    )
+
+tasks.named<ShadowJar>("shadowJar").configure {
+    inputs.property("validPaths", validPaths)
+    inputs.property("blockedPackageList", blockedPackageList)
+}
+
+tasks.named("check").configure {
+    dependsOn(tasks.shadowJar)
+}
 
 val copyDeps =
     tasks.register<Copy>("copyDeps") {
@@ -330,9 +351,11 @@ signing {
 }
 
 abstract class WriteVersionSrcTask : DefaultTask() {
-    @get:Input abstract val kotlinVersion: Property<String>
+    @get:Input
+    abstract val kotlinVersion: Property<String>
 
-    @get:OutputDirectory abstract val outputResDir: DirectoryProperty
+    @get:OutputDirectory
+    abstract val outputResDir: DirectoryProperty
 
     @TaskAction
     fun generate() {
