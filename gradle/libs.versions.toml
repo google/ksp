@@ -17,8 +17,6 @@ aa-streamex = "0.7.2"
 aa-fastutil = "8.5.14-jb1"
 aa-jna = "5.9.0.26"
 aa-trove4j = "1.0.20200330"
-aa-log4j = "1.2.17.2"
-aa-jdom = "2.0.6"
 aa-coroutines = "1.10.2"
 aa-annotations = "24.1.0"
 aa-lz4 = "1.7.1"
@@ -52,8 +50,6 @@ aa-fastutil = { module = "org.jetbrains.intellij.deps.fastutil:intellij-deps-fas
 aa-jna = { module = "org.jetbrains.intellij.deps.jna:jna", version.ref = "aa-jna" }
 aa-jnaPlatform = { module = "org.jetbrains.intellij.deps.jna:jna-platform", version.ref = "aa-jna" }
 aa-trove4j = { module = "org.jetbrains.intellij.deps:trove4j", version.ref = "aa-trove4j" }
-aa-log4j = { module = "org.jetbrains.intellij.deps:log4j", version.ref = "aa-log4j" }
-aa-jdom = { module = "org.jetbrains.intellij.deps:jdom", version.ref = "aa-jdom" }
 aa-collectionsImmutable = { module = "org.jetbrains.kotlinx:kotlinx-collections-immutable-jvm", version.ref = "aa-collections-immutable" }
 aa-caffeine = { module = "com.github.ben-manes.caffeine:caffeine", version.ref = "aa-caffeine" }
 aa-javaxInject = { module = "javax.inject:javax.inject", version.ref = "aa-javax-inject" }

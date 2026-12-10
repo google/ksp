@@ -37,18 +37,14 @@ val depSourceJars: Configuration by configurations.creating
 val depJarsForCheck: Configuration by configurations.creating
 val compilerJar: Configuration by configurations.creating
 
-val originalLog4j: Configuration by configurations.creating
-val filteredLog4j =
-    tasks.register<Jar>("filteredLog4j") {
-        from(originalLog4j.map { zipTree(it) }) {
-            exclude("org/apache/log4j/jdbc/**")
-        }
-        archiveFileName.set("log4j-filtered.jar")
-    }
-
 val intellijOriginal: Configuration by configurations.creating {
     isTransitive = false
 }
+
+val packagesToExclude = listOf(
+    "org/apache/log4j/",
+    "org/jdom/",
+)
 
 /**
  * Rewrites any use of `kotlinx/coroutines/internal/intellij/IntellijCoroutines` to
@@ -56,9 +52,11 @@ val intellijOriginal: Configuration by configurations.creating {
  * configuration.
  */
 abstract class TransformIntellijDeps : DefaultTask() {
-    @get:InputFiles abstract val inputJars: ConfigurableFileCollection
+    @get:InputFiles
+    abstract val inputJars: ConfigurableFileCollection
 
-    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
 
     @TaskAction
     fun transform() {
@@ -116,23 +114,23 @@ val transformedIntellijDeps =
 
 dependencies {
     listOf(
-            "com.jetbrains.intellij.platform:util-rt",
-            "com.jetbrains.intellij.platform:util-class-loader",
-            "com.jetbrains.intellij.platform:util-text-matching",
-            "com.jetbrains.intellij.platform:util",
-            "com.jetbrains.intellij.platform:util-base",
-            "com.jetbrains.intellij.platform:util-coroutines",
-            "com.jetbrains.intellij.platform:util-xml-dom",
-            "com.jetbrains.intellij.platform:core",
-            "com.jetbrains.intellij.platform:core-impl",
-            "com.jetbrains.intellij.platform:extensions",
-            "com.jetbrains.intellij.platform:diagnostic",
-            "com.jetbrains.intellij.platform:diagnostic-telemetry",
-            "com.jetbrains.intellij.java:java-frontback-psi",
-            "com.jetbrains.intellij.java:java-frontback-psi-impl",
-            "com.jetbrains.intellij.java:java-psi",
-            "com.jetbrains.intellij.java:java-psi-impl",
-        )
+        "com.jetbrains.intellij.platform:util-rt",
+        "com.jetbrains.intellij.platform:util-class-loader",
+        "com.jetbrains.intellij.platform:util-text-matching",
+        "com.jetbrains.intellij.platform:util",
+        "com.jetbrains.intellij.platform:util-base",
+        "com.jetbrains.intellij.platform:util-coroutines",
+        "com.jetbrains.intellij.platform:util-xml-dom",
+        "com.jetbrains.intellij.platform:core",
+        "com.jetbrains.intellij.platform:core-impl",
+        "com.jetbrains.intellij.platform:extensions",
+        "com.jetbrains.intellij.platform:diagnostic",
+        "com.jetbrains.intellij.platform:diagnostic-telemetry",
+        "com.jetbrains.intellij.java:java-frontback-psi",
+        "com.jetbrains.intellij.java:java-frontback-psi-impl",
+        "com.jetbrains.intellij.java:java-psi",
+        "com.jetbrains.intellij.java:java-psi-impl",
+    )
         .forEach {
             intellijOriginal("$it:$aaIntellijVersion")
             depSourceJars("$it:$aaIntellijVersion:sources") { isTransitive = false }
@@ -140,18 +138,18 @@ dependencies {
     implementation(files(transformedIntellijDeps.map { it.outputDir.asFileTree }))
 
     listOf(
-            "org.jetbrains.kotlin:analysis-api-k2-for-ide",
-            "org.jetbrains.kotlin:analysis-api-for-ide",
-            "org.jetbrains.kotlin:low-level-api-fir-for-ide",
-            "org.jetbrains.kotlin:analysis-api-platform-interface-for-ide",
-            "org.jetbrains.kotlin:symbol-light-classes-for-ide",
-            "org.jetbrains.kotlin:analysis-api-standalone-for-ide",
-            "org.jetbrains.kotlin:analysis-api-impl-base-for-ide",
-            "org.jetbrains.kotlin:kotlin-compiler-common-for-ide",
-            "org.jetbrains.kotlin:kotlin-compiler-fir-for-ide",
-            "org.jetbrains.kotlin:kotlin-compiler-fe10-for-ide",
-            "org.jetbrains.kotlin:kotlin-compiler-ir-for-ide",
-        )
+        "org.jetbrains.kotlin:analysis-api-k2-for-ide",
+        "org.jetbrains.kotlin:analysis-api-for-ide",
+        "org.jetbrains.kotlin:low-level-api-fir-for-ide",
+        "org.jetbrains.kotlin:analysis-api-platform-interface-for-ide",
+        "org.jetbrains.kotlin:symbol-light-classes-for-ide",
+        "org.jetbrains.kotlin:analysis-api-standalone-for-ide",
+        "org.jetbrains.kotlin:analysis-api-impl-base-for-ide",
+        "org.jetbrains.kotlin:kotlin-compiler-common-for-ide",
+        "org.jetbrains.kotlin:kotlin-compiler-fir-for-ide",
+        "org.jetbrains.kotlin:kotlin-compiler-fe10-for-ide",
+        "org.jetbrains.kotlin:kotlin-compiler-ir-for-ide",
+    )
         .forEach {
             implementation("$it:$aaKotlinBaseVersion") { isTransitive = false }
             depSourceJars("$it:$aaKotlinBaseVersion:sources") { isTransitive = false }
@@ -170,9 +168,6 @@ dependencies {
     implementation(libs.aa.jna) { isTransitive = false }
     implementation(libs.aa.jnaPlatform) { isTransitive = false }
     implementation(libs.aa.trove4j) { isTransitive = false }
-    originalLog4j(libs.aa.log4j) { isTransitive = false }
-    implementation(files(filteredLog4j))
-    implementation(libs.aa.jdom) { isTransitive = false }
     implementation(libs.aa.javaxInject)
     implementation(libs.aa.lz4) { isTransitive = false }
     compileOnly(libs.kotlinx.coroutines.coreJvm)
@@ -243,13 +238,15 @@ repositories {
 }
 
 tasks.withType<org.gradle.jvm.tasks.Jar> {
-    archiveClassifier.set("real")
+    archiveClassifier.set("non-shadowed")
 }
 
 tasks.withType<ShadowJar>().configureEach {
+    inputs.property("packagesToExclude", packagesToExclude)
     dependencies {
         exclude(project(":api"))
     }
+    packagesToExclude.map { "$it**" }.forEach(::exclude)
     exclude("kotlin/**")
     exclude("kotlinx/coroutines/**")
     archiveClassifier.set("")
@@ -257,15 +254,20 @@ tasks.withType<ShadowJar>().configureEach {
 }
 
 abstract class ValidateShadowJar : DefaultTask() {
-    @get:Inject abstract val execOperations: ExecOperations
+    @get:Inject
+    abstract val execOperations: ExecOperations
 
-    @get:InputFile abstract val inputFile: RegularFileProperty
+    @get:InputFile
+    abstract val inputFile: RegularFileProperty
 
-    @get:InputFiles abstract val classpath: ConfigurableFileCollection
+    @get:InputFiles
+    abstract val classpath: ConfigurableFileCollection
 
-    @get:InputFile abstract val baselineFile: RegularFileProperty
+    @get:InputFile
+    abstract val baselineFile: RegularFileProperty
 
-    @get:OutputFile abstract val outputFile: RegularFileProperty
+    @get:OutputFile
+    abstract val outputFile: RegularFileProperty
 
     @TaskAction
     fun validate() {
@@ -304,16 +306,27 @@ abstract class ValidateShadowJar : DefaultTask() {
                     .trimIndent()
             )
         }
+    }
+}
 
-        JarFile(jarJar).use { jarFile ->
-            jarFile.entries().asSequence().forEach {
-                if (it.name.contains("org/apache/log4j/jdbc")) {
-                    throw Exception(
-                        """
-                        Validation failed: Found unexpected package 'org/apache/log4j/jdbc' in the shadow JAR.
-                        """
-                            .trimIndent()
-                    )
+abstract class ValidateExcludedPackages : DefaultTask() {
+    @get:Classpath
+    abstract val inputJars: ConfigurableFileCollection
+
+    @get:Input
+    abstract val excludedPackages: SetProperty<String>
+
+    @TaskAction
+    fun validate() {
+        val blockedPackages = excludedPackages.get()
+        inputJars.files.forEach { jar ->
+            JarFile(jar).use { jarFile ->
+                jarFile.entries().asSequence().forEach { entry ->
+                    blockedPackages.firstOrNull { entry.name.contains(it) }?.let { pkg ->
+                        throw Exception(
+                            "Validation failed: Found unexpected package '$pkg' in ${jar.name} (${entry.name})."
+                        )
+                    }
                 }
             }
         }
@@ -328,8 +341,15 @@ val validateShadowJar =
         outputFile.set(layout.buildDirectory.file("validateShadowJar.txt"))
     }
 
+val validateExcludedPackages =
+    tasks.register<ValidateExcludedPackages>("validateExcludedPackages") {
+        inputJars.from(tasks.jar.flatMap { it.archiveFile })
+        inputJars.from(tasks.shadowJar.flatMap { it.archiveFile })
+        excludedPackages.set(packagesToExclude)
+    }
+
 tasks.named("check").configure {
-    dependsOn(validateShadowJar)
+    dependsOn(validateShadowJar, validateExcludedPackages)
 }
 
 val sourcesJar =

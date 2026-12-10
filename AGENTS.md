@@ -122,8 +122,9 @@ Read `CONTRIBUTING.md`.
   ./gradlew :gradle-plugin:updatePublishedMetadata
   ```
 * **Shadow JAR & Relocation Validation**:
-  * `./gradlew :kotlin-analysis-api:validateShadowJar`: Runs `jdeps` against `kotlin-analysis-api/shadow-validation-baseline.txt` and verifies no forbidden packages (such as `org/apache/log4j/jdbc`) leak into the shadow JAR.
-  * `./gradlew :symbol-processing-aa-embeddable:shadowJar`: Verifies that all bundled classes are relocated into allowed `ksp.*` namespaces.
+  * `./gradlew :kotlin-analysis-api:validateShadowJar`: Runs `jdeps` against `kotlin-analysis-api/shadow-validation-baseline.txt`.
+  * `./gradlew :kotlin-analysis-api:validateExcludedPackages`: Verifies no forbidden packages (such as `org/apache/log4j/` or `org/jdom/`) leak into either the non-shadowed or shadow JAR.
+  * `./gradlew :symbol-processing-aa-embeddable:shadowJar` (also triggered by `:symbol-processing-aa-embeddable:check`): Verifies that all bundled classes are relocated into allowed `ksp.*` namespaces and no blocked packages are included.
 * **Gradle Plugin Tests**:
   * `./gradlew :gradle-plugin:test`: Runs tests for the KSP Gradle plugin.
 * **Run Integration Tests**:
