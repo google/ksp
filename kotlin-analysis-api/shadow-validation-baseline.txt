@@ -8,18 +8,64 @@ kotlin-analysis-api-255.255.255-SNAPSHOT.jar -> not found
    com.google.common.util.concurrent.InterruptibleTask -> com.google.j2objc.annotations.ReflectionSupport    not found
    com.google.common.util.concurrent.InterruptibleTask -> com.google.j2objc.annotations.ReflectionSupport$Level not found
    com.intellij.diagnostic.CoroutineDumperKt          -> kotlinx.coroutines.debug.DebugProbes               not found
+   com.intellij.openapi.application.ClassPathUtil     -> org.apache.log4j.Appender                          not found
    com.intellij.openapi.application.ClassPathUtil     -> org.apache.oro.text.regex.PatternMatcher           not found
+   com.intellij.openapi.application.ClassPathUtil     -> org.jdom.Document                                  not found
+   com.intellij.openapi.diagnostic.Logger             -> org.apache.log4j.Level                             not found
+   com.intellij.openapi.editor.colors.TextAttributesKey -> org.jdom.Element                                   not found
    com.intellij.openapi.editor.impl.PersistentRangeMarker -> com.intellij.util.diff.FilesTooBigForDiffException not found
    com.intellij.openapi.editor.impl.RangeMarkerImpl   -> com.intellij.util.diff.FilesTooBigForDiffException not found
    com.intellij.openapi.editor.impl.event.DocumentEventImpl -> com.intellij.util.diff.Diff                        not found
    com.intellij.openapi.editor.impl.event.DocumentEventImpl -> com.intellij.util.diff.Diff$Change                 not found
    com.intellij.openapi.editor.impl.event.DocumentEventImpl -> com.intellij.util.diff.FilesTooBigForDiffException not found
+   com.intellij.openapi.editor.markup.AttributesFlyweight -> org.jdom.Element                                   not found
+   com.intellij.openapi.editor.markup.TextAttributes  -> org.jdom.Element                                   not found
+   com.intellij.openapi.editor.markup.UnmodifiableTextAttributes -> org.jdom.Element                                   not found
+   com.intellij.openapi.extensions.impl.ExtensionsAreaImpl -> org.jdom.Element                                   not found
    com.intellij.openapi.progress.CoroutinesKt         -> com.intellij.platform.util.progress.ContextKt      not found
    com.intellij.openapi.progress.CoroutinesKt         -> com.intellij.platform.util.progress.RawProgressReporter not found
    com.intellij.openapi.progress.CoroutinesKt         -> com.intellij.platform.util.progress.RawProgressReporterHandle not found
    com.intellij.openapi.progress.IndicatorRawProgressReporter -> com.intellij.platform.util.progress.RawProgressReporter not found
    com.intellij.openapi.progress.ProgressReporterKt   -> com.intellij.platform.util.progress.StepsKt        not found
    com.intellij.openapi.progress.RawProgressReporterIndicator -> com.intellij.platform.util.progress.RawProgressReporter not found
+   com.intellij.openapi.util.DefaultJDOMExternalizer  -> org.jdom.Element                                   not found
+   com.intellij.openapi.util.DefaultJDOMExternalizer  -> org.jdom.Verifier                                  not found
+   com.intellij.openapi.util.JDOMExternalizable       -> org.jdom.Element                                   not found
+   com.intellij.openapi.util.JDOMExternalizableStringList -> org.jdom.Element                                   not found
+   com.intellij.openapi.util.JDOMExternalizableStringList -> org.jdom.IllegalDataException                      not found
+   com.intellij.openapi.util.JDOMExternalizer         -> org.jdom.Attribute                                 not found
+   com.intellij.openapi.util.JDOMExternalizer         -> org.jdom.Element                                   not found
+   com.intellij.openapi.util.JDOMExternalizerUtil     -> org.jdom.Element                                   not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.Attribute                                 not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.Content                                   not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.Document                                  not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.Element                                   not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.IllegalNameException                      not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.JDOMException                             not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.JDOMInterner                              not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.Namespace                                 not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.Parent                                    not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.Text                                      not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.Verifier                                  not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.output.Format                             not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.output.Format$TextMode                    not found
+   com.intellij.openapi.util.JDOMUtil                 -> org.jdom.output.XMLOutputter                       not found
+   com.intellij.openapi.util.JDOMUtil$ElementOutputFilter -> org.jdom.Element                                   not found
+   com.intellij.openapi.util.JDOMUtil$MyXMLOutputter  -> org.jdom.output.Format                             not found
+   com.intellij.openapi.util.JDOMUtil$MyXMLOutputter  -> org.jdom.output.XMLOutputter                       not found
+   com.intellij.openapi.util.SafeStAXStreamBuilderKt  -> org.jdom.Attribute                                 not found
+   com.intellij.openapi.util.SafeStAXStreamBuilderKt  -> org.jdom.AttributeList                             not found
+   com.intellij.openapi.util.SafeStAXStreamBuilderKt  -> org.jdom.CDATA                                     not found
+   com.intellij.openapi.util.SafeStAXStreamBuilderKt  -> org.jdom.Content                                   not found
+   com.intellij.openapi.util.SafeStAXStreamBuilderKt  -> org.jdom.Document                                  not found
+   com.intellij.openapi.util.SafeStAXStreamBuilderKt  -> org.jdom.Element                                   not found
+   com.intellij.openapi.util.SafeStAXStreamBuilderKt  -> org.jdom.Namespace                                 not found
+   com.intellij.openapi.util.SafeStAXStreamBuilderKt  -> org.jdom.Text                                      not found
+   com.intellij.openapi.util.SafeStAXStreamBuilderKt  -> org.jdom.Verifier                                  not found
+   com.intellij.openapi.util.registry.Registry        -> org.jdom.Element                                   not found
+   com.intellij.openapi.util.registry.Registry$Companion -> org.jdom.Element                                   not found
+   com.intellij.openapi.vfs.impl.VirtualFilePointerContainerImpl -> org.jdom.Element                                   not found
+   com.intellij.openapi.vfs.pointers.VirtualFilePointerContainer -> org.jdom.Element                                   not found
    com.intellij.patterns.StringPatternUtil            -> dk.brics.automaton.Automaton                       not found
    com.intellij.patterns.StringPatternUtil            -> dk.brics.automaton.AutomatonProvider               not found
    com.intellij.patterns.StringPatternUtil            -> dk.brics.automaton.DatatypesAutomatonProvider      not found
@@ -55,6 +101,8 @@ kotlin-analysis-api-255.255.255-SNAPSHOT.jar -> not found
    com.intellij.platform.diagnostic.telemetry.helpers.TraceKt -> io.opentelemetry.context.ImplicitContextKeyed      not found
    com.intellij.platform.diagnostic.telemetry.helpers.TraceKt -> io.opentelemetry.context.Scope                     not found
    com.intellij.platform.diagnostic.telemetry.helpers.TraceKt -> io.opentelemetry.extension.kotlin.ContextExtensionsKt not found
+   com.intellij.ui.classFilter.ClassFilter            -> org.jdom.Element                                   not found
+   com.intellij.util.PathMappingSettings              -> org.jdom.Element                                   not found
    com.intellij.util.io.Compressor$Tar                -> org.apache.commons.compress.archivers.tar.TarArchiveEntry not found
    com.intellij.util.io.Compressor$Tar                -> org.apache.commons.compress.archivers.tar.TarArchiveOutputStream not found
    com.intellij.util.io.Compressor$Tar                -> org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream not found
@@ -66,6 +114,62 @@ kotlin-analysis-api-255.255.255-SNAPSHOT.jar -> not found
    com.intellij.util.io.Decompressor$Tar              -> org.apache.commons.compress.compressors.CompressorStreamFactory not found
    com.intellij.util.io.Decompressor$Zip$ExtZip       -> org.apache.commons.compress.archivers.zip.ZipArchiveEntry not found
    com.intellij.util.io.Decompressor$Zip$ExtZip       -> org.apache.commons.compress.archivers.zip.ZipFile  not found
+   com.intellij.util.xmlb.AccessorBindingWrapper      -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.AttributeBinding            -> org.jdom.Attribute                                 not found
+   com.intellij.util.xmlb.AttributeBinding            -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.AttributeBinding            -> org.jdom.Namespace                                 not found
+   com.intellij.util.xmlb.BeanBinding                 -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.BeanBinding                 -> org.jdom.Namespace                                 not found
+   com.intellij.util.xmlb.BeanBindingKt               -> org.jdom.Attribute                                 not found
+   com.intellij.util.xmlb.BeanBindingKt               -> org.jdom.Content                                   not found
+   com.intellij.util.xmlb.BeanBindingKt               -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.BeanBindingKt               -> org.jdom.Text                                      not found
+   com.intellij.util.xmlb.Binding                     -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.CollectionBinding           -> org.jdom.Attribute                                 not found
+   com.intellij.util.xmlb.CollectionBinding           -> org.jdom.Content                                   not found
+   com.intellij.util.xmlb.CollectionBinding           -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.CollectionBinding           -> org.jdom.Namespace                                 not found
+   com.intellij.util.xmlb.CollectionBinding           -> org.jdom.Text                                      not found
+   com.intellij.util.xmlb.CompactCollectionBinding    -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.JDOMElementBinding          -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.JDOMXIncluder               -> org.jdom.Content                                   not found
+   com.intellij.util.xmlb.JDOMXIncluder               -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.JDOMXIncluder               -> org.jdom.JDOMException                             not found
+   com.intellij.util.xmlb.JDOMXIncluder               -> org.jdom.Namespace                                 not found
+   com.intellij.util.xmlb.JDOMXIncluder               -> org.jdom.Parent                                    not found
+   com.intellij.util.xmlb.JdomAdapter                 -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.JsonDomKt                   -> org.jdom.Attribute                                 not found
+   com.intellij.util.xmlb.JsonDomKt                   -> org.jdom.Content                                   not found
+   com.intellij.util.xmlb.JsonDomKt                   -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.JsonDomKt                   -> org.jdom.Namespace                                 not found
+   com.intellij.util.xmlb.JsonDomKt                   -> org.jdom.Text                                      not found
+   com.intellij.util.xmlb.KotlinxSerializationBinding -> org.jdom.CDATA                                     not found
+   com.intellij.util.xmlb.KotlinxSerializationBinding -> org.jdom.Content                                   not found
+   com.intellij.util.xmlb.KotlinxSerializationBinding -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.KotlinxSerializationBinding -> org.jdom.Text                                      not found
+   com.intellij.util.xmlb.MapBinding                  -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.MultiNodeBinding            -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.NestedBinding               -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.RootBinding                 -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.SkipDefaultValuesSerializationFilters -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.SkipDefaultsSerializationFilter -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.SmartSerializer             -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.TagBinding                  -> org.jdom.Content                                   not found
+   com.intellij.util.xmlb.TagBinding                  -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.TagBinding                  -> org.jdom.Namespace                                 not found
+   com.intellij.util.xmlb.TagBinding                  -> org.jdom.Text                                      not found
+   com.intellij.util.xmlb.TagBindingKt                -> org.jdom.Content                                   not found
+   com.intellij.util.xmlb.TagBindingKt                -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.TextBinding                 -> org.jdom.Content                                   not found
+   com.intellij.util.xmlb.TextBinding                 -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.TextBinding                 -> org.jdom.Text                                      not found
+   com.intellij.util.xmlb.XmlSerializer               -> org.jdom.Document                                  not found
+   com.intellij.util.xmlb.XmlSerializer               -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.XmlSerializer               -> org.jdom.JDOMException                             not found
+   com.intellij.util.xmlb.XmlSerializerImpl           -> org.jdom.Content                                   not found
+   com.intellij.util.xmlb.XmlSerializerImpl           -> org.jdom.Element                                   not found
+   com.intellij.util.xmlb.XmlSerializerImpl           -> org.jdom.Text                                      not found
+   com.intellij.xml.util.XmlStringUtil                -> org.jdom.Verifier                                  not found
    io.opentelemetry.api.DefaultOpenTelemetry          -> io.opentelemetry.context.propagation.ContextPropagators not found
    io.opentelemetry.api.GlobalOpenTelemetry           -> io.opentelemetry.context.propagation.ContextPropagators not found
    io.opentelemetry.api.GlobalOpenTelemetry$ObfuscatedOpenTelemetry -> io.opentelemetry.context.propagation.ContextPropagators not found
@@ -104,33 +208,6 @@ kotlin-analysis-api-255.255.255-SNAPSHOT.jar -> not found
    io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator -> io.opentelemetry.context.propagation.TextMapGetter not found
    io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator -> io.opentelemetry.context.propagation.TextMapPropagator not found
    io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator -> io.opentelemetry.context.propagation.TextMapSetter not found
-   org.apache.log4j.or.jms.MessageRenderer            -> javax.jms.Destination                              not found
-   org.apache.log4j.or.jms.MessageRenderer            -> javax.jms.JMSException                             not found
-   org.apache.log4j.or.jms.MessageRenderer            -> javax.jms.Message                                  not found
-   org.jdom.xpath.jaxen.JDOMCoreNavigator             -> org.jaxen.BaseXPath                                not found
-   org.jdom.xpath.jaxen.JDOMCoreNavigator             -> org.jaxen.DefaultNavigator                         not found
-   org.jdom.xpath.jaxen.JDOMCoreNavigator             -> org.jaxen.FunctionCallException                    not found
-   org.jdom.xpath.jaxen.JDOMCoreNavigator             -> org.jaxen.JaxenConstants                           not found
-   org.jdom.xpath.jaxen.JDOMCoreNavigator             -> org.jaxen.Navigator                                not found
-   org.jdom.xpath.jaxen.JDOMCoreNavigator             -> org.jaxen.UnsupportedAxisException                 not found
-   org.jdom.xpath.jaxen.JDOMCoreNavigator             -> org.jaxen.XPath                                    not found
-   org.jdom.xpath.jaxen.JDOMCoreNavigator             -> org.jaxen.saxpath.SAXPathException                 not found
-   org.jdom.xpath.jaxen.JDOMCoreNavigator             -> org.jaxen.util.SingleObjectIterator                not found
-   org.jdom.xpath.jaxen.JDOMNavigator                 -> org.jaxen.NamespaceContext                         not found
-   org.jdom.xpath.jaxen.JDOMXPath                     -> org.jaxen.BaseXPath                                not found
-   org.jdom.xpath.jaxen.JDOMXPath                     -> org.jaxen.JaxenException                           not found
-   org.jdom.xpath.jaxen.JDOMXPath                     -> org.jaxen.NamespaceContext                         not found
-   org.jdom.xpath.jaxen.JDOMXPath                     -> org.jaxen.Navigator                                not found
-   org.jdom.xpath.jaxen.JDOMXPath                     -> org.jaxen.SimpleVariableContext                    not found
-   org.jdom.xpath.jaxen.JDOMXPath                     -> org.jaxen.VariableContext                          not found
-   org.jdom.xpath.jaxen.JDOMXPath                     -> org.jaxen.XPath                                    not found
-   org.jdom.xpath.jaxen.JaxenCompiled                 -> org.jaxen.BaseXPath                                not found
-   org.jdom.xpath.jaxen.JaxenCompiled                 -> org.jaxen.JaxenException                           not found
-   org.jdom.xpath.jaxen.JaxenCompiled                 -> org.jaxen.NamespaceContext                         not found
-   org.jdom.xpath.jaxen.JaxenCompiled                 -> org.jaxen.Navigator                                not found
-   org.jdom.xpath.jaxen.JaxenCompiled                 -> org.jaxen.UnresolvableException                    not found
-   org.jdom.xpath.jaxen.JaxenCompiled                 -> org.jaxen.VariableContext                          not found
-   org.jdom.xpath.jaxen.JaxenCompiled                 -> org.jaxen.XPath                                    not found
    org.jetbrains.kotlin.analysis.api.symbols.KaDebugRenderer -> kotlin.reflect.full.KClasses                       not found
    org.jetbrains.kotlin.analysis.api.symbols.KaDebugRenderer -> kotlin.reflect.jvm.KCallablesJvm                   not found
    org.jetbrains.kotlin.analysis.api.utils.ApiUtilsKt -> kotlin.reflect.full.KClasses                       not found
@@ -277,4 +354,5 @@ kotlin-analysis-api-255.255.255-SNAPSHOT.jar -> not found
    org.jetbrains.kotlin.utils.AnyArgsConverter        -> kotlin.reflect.full.KClasses                       not found
    org.jetbrains.kotlin.utils.AnyArgsConverter        -> kotlin.reflect.jvm.KTypesJvm                       not found
    org.jetbrains.kotlin.utils.ParametersMapKt         -> kotlin.reflect.jvm.KTypesJvm                       not found
+   org.jetbrains.kotlin.utils.PrintingLogger          -> org.apache.log4j.Level                             not found
    org.jetbrains.kotlin.utils.StringArgsConverter     -> kotlin.reflect.jvm.KTypesJvm                       not found
