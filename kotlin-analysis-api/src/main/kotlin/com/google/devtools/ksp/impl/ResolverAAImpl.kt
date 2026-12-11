@@ -403,6 +403,8 @@ class ResolverAAImpl(
             if (name.asString() == "") {
                 return null
             }
+            // Also records the outer classes of nested names: an enum entry, for example, only changes as its class.
+            incrementalContext.recordClasspathQuery(name.asString())
             val parent = name.getQualifier()
             val simpleName = name.getShortName()
             val classId = ClassId(FqName(parent), Name.identifier(simpleName))
@@ -436,6 +438,7 @@ class ResolverAAImpl(
     @OptIn(KaExperimentalApi::class)
     @KspExperimental
     override fun getDeclarationsFromPackage(packageName: String): Sequence<KSDeclaration> {
+        incrementalContext.recordPackageQuery(packageName)
         return analyze {
             findPackage(FqName(packageName))?.packageScope?.declarations?.distinct()?.mapNotNull { symbol ->
                 when (symbol) {
@@ -497,8 +500,11 @@ class ResolverAAImpl(
         val functionName = name.getShortName()
         val nonTopLevelResult = this.getClassDeclarationByName(qualifier)?.getDeclaredFunctions()
             ?.filter { it.simpleName.asString() == functionName } ?: emptySequence()
-        return if (!includeTopLevel) nonTopLevelResult else {
-            nonTopLevelResult.plus(
+        if (!includeTopLevel) return nonTopLevelResult
+        if (qualifier.isNotEmpty()) {
+            // Top-level functions are in facade classes, whose names are unknown.
+            incrementalContext.recordPackageQuery(qualifier)
+            return nonTopLevelResult.plus(
                 analyze {
                     findTopLevelCallables(FqName(qualifier), Name.identifier(functionName))
                         .filterIsInstance<KaFunctionSymbol>()
@@ -508,6 +514,19 @@ class ResolverAAImpl(
                 }
             )
         }
+        // Avoid recording a root-package wildcard scan (which every classpath change would hit); rely on exact
+        // member lookup plus facade tracking instead.
+        val topLevelSymbols = analyze {
+            val symbols = findTopLevelCallables(FqName.ROOT, Name.identifier(functionName))
+                .filterIsInstance<KaFunctionSymbol>()
+                .toList()
+            if (isJvm && incrementalContext.isIncremental) {
+                val facades = symbols.flatMapTo(mutableSetOf()) { libraryJvmFacadeClassNames(it) }
+                incrementalContext.recordRootTopLevelQuery(functionName, facades)
+            }
+            symbols
+        }
+        return nonTopLevelResult.plus(topLevelSymbols.asSequence().map { KSFunctionDeclarationImpl.getCached(it) })
     }
 
     @OptIn(KaImplementationDetail::class)
@@ -696,37 +715,48 @@ class ResolverAAImpl(
         val propertyName = name.getShortName()
         val nonTopLevelResult = this.getClassDeclarationByName(qualifier)?.getDeclaredProperties()
             ?.singleOrNull { it.simpleName.asString() == propertyName }
-        return if (!includeTopLevel) {
-            nonTopLevelResult
-        } else {
-            val topLevelResult = (
-                analyze {
-                    findTopLevelCallables(FqName(qualifier), Name.identifier(propertyName)).singleOrNull {
-                        it is KaPropertySymbol
-                    }?.toKSDeclaration() as? KSPropertyDeclaration
-                }
-                )
-            if (topLevelResult != null && nonTopLevelResult != null) {
-                throw InternalKSPException(
-                    buildString {
-                        appendLine("Found multiple properties with same qualified name.")
-                        appendLine("Top-level: '$topLevelResult' at ${topLevelResult.location.render()}")
-                        appendLine(
-                            "Non-top-level: '$nonTopLevelResult' at ${nonTopLevelResult.location.render()}"
-                        )
-                    },
-                    topLevelResult.location,
-                    topLevelResult.javaClass
-                )
-            }
-            nonTopLevelResult ?: topLevelResult
+        if (!includeTopLevel) {
+            return nonTopLevelResult
         }
+        if (qualifier.isNotEmpty()) {
+            // Top-level properties are in facade classes, whose names are unknown.
+            incrementalContext.recordPackageQuery(qualifier)
+        }
+        val topLevelResult = analyze {
+            val symbol = findTopLevelCallables(FqName(qualifier), Name.identifier(propertyName)).singleOrNull {
+                it is KaPropertySymbol
+            } as? KaPropertySymbol
+            if (qualifier.isEmpty() && isJvm && incrementalContext.isIncremental) {
+                val facades = symbol?.let { libraryJvmFacadeClassNames(it) }.orEmpty()
+                incrementalContext.recordRootTopLevelQuery(propertyName, facades)
+            }
+            symbol?.toKSDeclaration() as? KSPropertyDeclaration
+        }
+        if (topLevelResult != null && nonTopLevelResult != null) {
+            throw InternalKSPException(
+                buildString {
+                    appendLine("Found multiple properties with same qualified name.")
+                    appendLine("Top-level: '$topLevelResult' at ${topLevelResult.location.render()}")
+                    appendLine(
+                        "Non-top-level: '$nonTopLevelResult' at ${nonTopLevelResult.location.render()}"
+                    )
+                },
+                topLevelResult.location,
+                topLevelResult.javaClass
+            )
+        }
+        return nonTopLevelResult ?: topLevelResult
     }
 
     override fun getSymbolsWithAnnotation(annotationName: String, inDepth: Boolean): Sequence<KSAnnotated> {
         val expandedIfAlias = analyze {
             val classId = ClassId.fromString(annotationName)
-            findTypeAlias(classId)?.expandedType?.symbol?.classId?.asFqNameString()
+            val alias = findTypeAlias(classId)
+            // A top-level typealias lives in its file facade's @Metadata. Note: KAPT strips @Metadata, so only
+            // added/removed facades (or other JVM ABI changes in the same facade) appear in changedClasses.
+            val aliasPackage = alias?.takeIf { it.isFromLibrary }?.classId?.packageFqName
+            aliasPackage?.let { incrementalContext.recordPackageQuery(it.asString()) }
+            alias?.expandedType?.symbol?.classId?.asFqNameString()
         }
         val realAnnotationName = expandedIfAlias ?: annotationName
 

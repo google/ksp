@@ -79,6 +79,7 @@ abstract class IncrementalContextBase(
     protected val knownModified: List<File>,
     protected val knownRemoved: List<File>,
     protected val changedClasses: List<String>,
+    protected val classpathRoots: List<File> = emptyList(),
 ) {
     // Symbols defined in changed files. This is used to update symbolsMap in the end.
     protected val updatedSymbols = MultiMap.createSet<File, LookupSymbolWrapper>()
@@ -103,7 +104,7 @@ abstract class IncrementalContextBase(
     private val modified = knownModified.map { it.relativeTo(baseDir) }.toSet()
     private val removed = knownRemoved.map { it.relativeTo(baseDir) }.toSet()
 
-    protected abstract val isIncremental: Boolean
+    abstract val isIncremental: Boolean
 
     protected abstract val symbolLookupTracker: LookupTrackerWrapper
     protected abstract val symbolLookupCache: LookupStorageWrapper
@@ -143,6 +144,20 @@ abstract class IncrementalContextBase(
     private val unassociatedOutputsKey = File("<This is a virtual key for unassociated outputs; DO NOT USE>")
     private val syntheticKeys = setOf(anyChangesWildcard, removedOutputsKey, unassociatedOutputsKey)
 
+    // Synthetic files in the symbol lookup cache, under which classpath lookups by processors are recorded:
+    // - classpathQueriesKey: classes and packages that processors asked the Resolver for, e.g. by
+    //   getClassDeclarationByName or getDeclarationsFromPackage. If one changes, processors must run.
+    // - librarySymbolsKey: library classes that processors saw while processing. Only aggregating outputs depend on
+    //   these: isolating outputs are covered by the lookups of their sources.
+    // A package scan is recorded as the name PACKAGE_SCAN in the scope of the package.
+    private val classpathQueriesKey = File("<This is a virtual key for classpath queries; DO NOT USE>")
+    private val librarySymbolsKey = File("<This is a virtual key for library symbols; DO NOT USE>")
+    private val classpathLookupKeys = setOf(classpathQueriesKey, librarySymbolsKey)
+
+    // Marks caches that record classpath lookups; see canSkipProcessing. Bump the version whenever what is recorded
+    // under classpathLookupKeys or per-file classpath/facade lookups changes.
+    private val classpathLookupsMarkerKey = File("<This is a virtual key for classpath lookups v2; DO NOT USE>")
+
     private fun updateFromRemovedOutputs() {
         val removedOutputs = sourceToOutputsMap[removedOutputsKey] ?: return
 
@@ -157,7 +172,10 @@ abstract class IncrementalContextBase(
     }
 
     private fun updateLookupCache(dirtyFiles: Collection<File>) {
-        symbolLookupCache.update(symbolLookupTracker, dirtyFiles, knownRemoved)
+        // Every run that processes reruns all processors and regenerates all aggregating outputs (see
+        // initialDirtyFiles), so its classpath lookups replace the old ones.
+        val classpathLookupFiles = classpathLookupKeys.map { it.lookupPath() }
+        symbolLookupCache.update(symbolLookupTracker, dirtyFiles + classpathLookupFiles, knownRemoved)
         symbolLookupCache.flush()
         symbolLookupCache.close()
 
@@ -238,9 +256,19 @@ abstract class IncrementalContextBase(
     }
 
     /**
-     * Fast path for incremental runs in which nothing is dirty: no source was modified or removed, and no classpath
-     * change reaches a source file or an output of this module. Processors are then not run at all, so processors
-     * that only query the classpath (e.g. `getDeclarationsFromPackage`) are not given a chance to generate anything.
+     * Fast path for incremental runs in which nothing is dirty: no source was modified or removed, no classpath
+     * change reaches a source file or an output of this module, and no changed class is one that processors asked
+     * the Resolver for (by name, e.g. `getClassDeclarationByName`, or by scanning its package, e.g.
+     * `getDeclarationsFromPackage`). Processors are then not run at all.
+     *
+     * When a changed class hits a classpath query (`classpathQueriesKey`), processing is not skipped so processors
+     * run again and can generate new outputs or update aggregating outputs; however, classpath queries do not mark
+     * source files dirty, so isolating outputs associated only with clean sources are not regenerated (unchanged from
+     * before).
+     *
+     * Aggregating outputs are regenerated whenever KSP processes, but they don't prevent the early exit unless a
+     * processor saw a changed class while generating them (or a source file looked up a changed class or top-level
+     * library member).
      *
      * Returns `true` if processing can be skipped. The clean outputs have then been restored from their backups, the
      * logs written and the lookup caches closed, so this context must not be used again.
@@ -267,9 +295,20 @@ abstract class IncrementalContextBase(
         // A missing key means the caches were written by an older KSP that didn't record outputs without sources
         // (Dependencies(false)). We can't prove there are none, and they'd be lost if we exited early.
         if (unassociatedOutputsKey !in sourceToOutputsMap) return false
+        // A missing key means the caches were written by an older KSP that didn't record classpath lookups. Any
+        // processor may have asked for a changed class, so processors must run once to record them.
+        if (classpathLookupsMarkerKey !in sourceToOutputsMap) return false
         // Nothing to propagate from means calcDirtyFiles would return no files. Newly defined symbols can be ignored:
         // they only come from modified files.
-        if (initialDirtyFiles().isNotEmpty()) return false
+        if (changedInputs().isNotEmpty()) return false
+        // A processor asked for a class that changed, so it may generate something else now, even if it generated
+        // nothing last time.
+        if (classpathQueriesKey in lookupsOfChangedClasses) return false
+        // Aggregating outputs are regenerated whenever KSP processes, so they only prevent the early exit if a
+        // processor saw a changed class while generating them.
+        if (!sourceToOutputsMap[anyChangesWildcard].isNullOrEmpty() && librarySymbolsKey in lookupsOfChangedClasses) {
+            return false
+        }
         // If an output can't be restored (neither it nor its backup exists), let the normal path handle it. It
         // invalidates caches.uptodate before restoring, so the next run is a full rebuild instead of the same failure.
         if (cleanOutputs().any { !it.abs().exists() && !it.bak().exists() }) return false
@@ -296,29 +335,83 @@ abstract class IncrementalContextBase(
 
     private fun cleanOutputs(): Set<File> = sourceToOutputsMap.values.flatten().toSet()
 
+    // The files and classpath lookup keys that looked up a changed class: by its name, by scanning a package that
+    // contains it, or (for Kotlin file facades and multifile classes) by looking up one of its top-level members.
+    private val lookupsOfChangedClasses: Set<File> by lazy {
+        if (changedClasses.isEmpty()) return@lazy emptySet()
+        val result = mutableSetOf<String>()
+        val scannedScopes = mutableSetOf<String>()
+        val gateFilesByPackage = HashMap<String, Collection<String>>()
+        val facadeCandidates = mutableListOf<Pair<String, Collection<String>>>()
+
+        for (fqn in changedClasses) {
+            val (scope, name) = separateQualifierAndName(fqn)
+            val symbol = LookupSymbolWrapper(name, scope)
+            result.addAll(classLookupCache[symbol])
+            result.addAll(symbolLookupCache[symbol])
+            for (enclosing in enclosingScopes(fqn)) {
+                if (scannedScopes.add(enclosing)) {
+                    result.addAll(symbolLookupCache[LookupSymbolWrapper(PACKAGE_SCAN, enclosing)])
+                }
+            }
+            // If any file/query did a package-level lookup in this class's JVM package, inspect the .class metadata
+            // below to catch newly added top-level declarations in Kotlin file facades / multifile classes.
+            // (Modifications and deletions of previously resolved callables are covered directly by the recorded facade
+            // class lookups, including @JvmPackageName facades. Note: gating on the JVM package means newly added
+            // @JvmPackageName facades, which are stdlib-only, are not matched under their overridden Kotlin package.)
+            if (classpathRoots.isNotEmpty()) {
+                val gateFiles = gateFilesByPackage.getOrPut(scope) {
+                    symbolLookupCache[LookupSymbolWrapper(PACKAGE_LOOKUP_MARKER, scope)]
+                }
+                if (gateFiles.isNotEmpty()) {
+                    facadeCandidates.add(fqn to gateFiles)
+                }
+            }
+        }
+
+        if (facadeCandidates.isNotEmpty()) {
+            ClasspathFacadeReader(classpathRoots).use { reader ->
+                for ((fqn, gateFiles) in facadeCandidates) {
+                    when (val lookup = reader.readFacadeMembers(fqn)) {
+                        FacadeLookupResult.NotFound, FacadeLookupResult.NotFacade -> Unit
+                        FacadeLookupResult.Unreadable -> result.addAll(gateFiles)
+                        is FacadeLookupResult.Members -> {
+                            for (member in lookup.members) {
+                                result.addAll(symbolLookupCache[member])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        result.mapTo(mutableSetOf()) { it.toRelativeFile() }
+    }
+
     // Files in this module that looked up a class that changed on the classpath.
-    private fun dirtyFilesByClasspath(): Set<File> = changedClasses.flatMap { fqn ->
-        val (scope, name) = separateQualifierAndName(fqn)
-        classLookupCache[LookupSymbolWrapper(name, scope)].map { it.toRelativeFile() } +
-            symbolLookupCache[LookupSymbolWrapper(name, scope)].map { it.toRelativeFile() }
-    }.toSet()
+    private fun dirtyFilesByClasspath(): Set<File> = lookupsOfChangedClasses - classpathLookupKeys
 
     private fun noSourceFilesOfChangedClasses(): Set<File> = changedClasses.map { fqn ->
         NoSourceFile(baseDir, fqn).filePath.toRelativeFile()
     }.toSet()
 
-    // The files from which calcDirtyFiles propagates dirtiness, apart from those that look up newly defined symbols.
-    // Shared with canSkipProcessing so that both agree on what is dirty.
-    private fun initialDirtyFiles(dirtyFilesByCP: Set<File> = dirtyFilesByClasspath()): Set<File> = buildSet {
+    // The files from which calcDirtyFiles propagates dirtiness, apart from aggregating outputs and the files that look
+    // up newly defined symbols. Shared with canSkipProcessing so that both agree on what is dirty.
+    private fun changedInputs(dirtyFilesByCP: Set<File> = dirtyFilesByClasspath()): Set<File> = buildSet {
         addAll(modified)
         addAll(removed)
         addAll(dirtyFilesByCP)
         // Files that called getSealedSubclasses are always dirty.
         addAll(sealedMap.keys)
         addAll(noSourceFilesOfChangedClasses().flatMap { sourceToOutputsMap[it].orEmpty() })
-        // Outputs under synthetic keys (aggregating, unassociated, or disappeared in the last run).
-        syntheticKeys.forEach { addAll(sourceToOutputsMap[it].orEmpty()) }
+        addAll(sourceToOutputsMap[unassociatedOutputsKey].orEmpty())
+        addAll(sourceToOutputsMap[removedOutputsKey].orEmpty())
     }
+
+    // Aggregating outputs are dirty whenever KSP processes: they can depend on any change. That they don't depend on
+    // a changed class is only used to skip processing; see canSkipProcessing.
+    private fun initialDirtyFiles(dirtyFilesByCP: Set<File>): Set<File> =
+        changedInputs(dirtyFilesByCP) + sourceToOutputsMap[anyChangesWildcard].orEmpty()
 
     // Beware: no side-effects here; Caches should only be touched in updateCaches.
     fun calcDirtyFiles(ksFiles: List<KSFile>): Collection<KSFile> = closeFilesOnException {
@@ -345,7 +438,7 @@ abstract class IncrementalContextBase(
 
         val dirtyFilesByNewSyms = newSyms.flatMap { newSym ->
             symbolLookupCache[newSym].map { it.toRelativeFile() }
-        }
+        } - classpathLookupKeys
         val dirtyFilesBySealed = sealedMap.keys
 
         // Calculate dirty files by dirty classes in CP.
@@ -386,6 +479,24 @@ abstract class IncrementalContextBase(
         remove(src)
     }
 
+    // Collects all outputs transitively reachable from [roots] in sourceToOutputsMap.
+    private fun collectTransitiveOutputs(roots: Iterable<File>): List<File> {
+        val visited = LinkedHashSet<File>()
+        val queue = ArrayDeque<File>()
+        roots.forEach { root ->
+            sourceToOutputsMap[root]?.forEach { out ->
+                if (visited.add(out)) queue.add(out)
+            }
+        }
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            sourceToOutputsMap[current]?.forEach { out ->
+                if (visited.add(out)) queue.add(out)
+            }
+        }
+        return visited.toList()
+    }
+
     private fun updateSourceToOutputs(
         dirtyFiles: Collection<File>,
         outputs: Set<File>,
@@ -407,9 +518,32 @@ abstract class IncrementalContextBase(
             // written by an older KSP that didn't track unassociated outputs. See tryEarlyExitIfClean.
             sourceToOutputsMap[unassociatedOutputsKey] = emptyList()
         }
+        // Every processing run regenerates all aggregating outputs, so drop stale ones when none were produced.
+        if (anyChangesWildcard !in sourceToOutputs) {
+            sourceToOutputsMap.removeRecursively(anyChangesWildcard)
+        }
+        // The classpath lookups of this run were recorded; see updateLookupCache.
+        sourceToOutputsMap[classpathLookupsMarkerKey] = emptyList()
 
-        removedOutputs.forEach {
-            sourceToOutputsMap.removeRecursively(it)
+        if (removedOutputs.isNotEmpty()) {
+            val removedSet = removedOutputs.toSet()
+            removedOutputs.forEach {
+                sourceToOutputsMap.removeRecursively(it)
+            }
+            // Prune removed outputs from any remaining (e.g. clean NoSourceFile) keys so they are neither
+            // restored in updateOutputs nor resurrected on a future early exit.
+            val preservedKeys = setOf(unassociatedOutputsKey, classpathLookupsMarkerKey, removedOutputsKey)
+            sourceToOutputsMap.keys.toList().forEach { src ->
+                val outs = sourceToOutputsMap[src] ?: return@forEach
+                if (outs.any { it in removedSet }) {
+                    val remaining = outs.filterNot { it in removedSet }
+                    if (remaining.isEmpty() && src !in preservedKeys) {
+                        sourceToOutputsMap.remove(src)
+                    } else {
+                        sourceToOutputsMap[src] = remaining
+                    }
+                }
+            }
         }
         sourceToOutputsMap[removedOutputsKey] = removedOutputs
 
@@ -441,7 +575,7 @@ abstract class IncrementalContextBase(
         null
     }
 
-    private fun updateOutputs(outputs: Set<File>, cleanOutputs: Collection<File>) {
+    private fun updateOutputs(outputs: Set<File>, cleanOutputs: Collection<File>, removedOutputs: Collection<File>) {
         // Backing up outputs is necessary for two reasons:
         //
         // 1. Currently, outputs are cleaned up in the Gradle plugin when KSP processes.
@@ -464,18 +598,23 @@ abstract class IncrementalContextBase(
                 copyWithTimestamp(dst.bak(), dst.abs(), true)
             }
         }
+
+        // Delete backups of removed outputs (safe because removedOutputs were pruned from every key in
+        // sourceToOutputsMap and are disjoint from both outputs and cleanOutputs).
+        removedOutputs.forEach { removedOutput ->
+            removedOutput.bak().delete()
+        }
     }
 
     private fun updateCaches(
         dirtyFiles: Collection<File>,
         outputs: Set<File>,
         sourceToOutputs: Map<File, Set<File>>
-    ) {
+    ): List<File> {
         // dirtyFiles may contain new files, which are unknown to sourceToOutputsMap.
-        val oldOutputs = (
-            dirtyFiles.flatMap { sourceToOutputsMap[it] ?: emptyList() } +
-                (sourceToOutputsMap[unassociatedOutputsKey] ?: emptyList())
-            ).distinct()
+        val oldOutputs = collectTransitiveOutputs(
+            dirtyFiles + removed + noSourceFilesOfChangedClasses() + unassociatedOutputsKey + anyChangesWildcard
+        )
         val removedOutputs = oldOutputs.filterNot { it in outputs }
         updateSourceToOutputs(dirtyFiles, outputs, sourceToOutputs, removedOutputs)
         updateLookupCache(dirtyFiles)
@@ -510,6 +649,7 @@ abstract class IncrementalContextBase(
         }
         symbolsMap.flush()
         sealedMap.flush()
+        return removedOutputs
     }
 
     fun registerGeneratedFiles(newFiles: Collection<KSFile>) = closeFilesOnException {
@@ -594,7 +734,7 @@ abstract class IncrementalContextBase(
         }
         val dirtyOutputs = relativeOutputs.filter(::isDirty).toSet()
 
-        updateCaches(dirtySources, dirtyOutputs, dirtySourceToOutputs)
+        val removedOutputs = updateCaches(dirtySources, dirtyOutputs, dirtySourceToOutputs)
 
         val cleanOutputs = mutableSetOf<File>()
         sourceToOutputsMap.keys.forEach { source ->
@@ -602,7 +742,7 @@ abstract class IncrementalContextBase(
                 cleanOutputs.addAll(sourceToOutputsMap[source]!!)
         }
         sourceToOutputsMap.flush()
-        updateOutputs(dirtyOutputs, cleanOutputs)
+        updateOutputs(dirtyOutputs, cleanOutputs, removedOutputs)
 
         cachesUpToDateFile.createNewFile()
         assert(cachesUpToDateFile.exists())
@@ -617,10 +757,18 @@ abstract class IncrementalContextBase(
      * - If `sym` is a named import, then `sym` may invalidate the file.
      * - If `sym` is an on-demand import, then `sym` may invalidate the file.
      * - If `sym` is an implicit import, i.e., from the same package, then `sym` may invalidate the file.
+     *
+     * If [psiFile] is a class file of a library, `fqn` is recorded with [recordLibraryClass] instead.
      */
     fun recordLookup(psiFile: PsiJavaFile, fqn: String) {
         if (!isIncremental)
             return
+
+        // Resolved in a Java library class, so only aggregating outputs can depend on it.
+        if (psiFile.fileType.isBinary) {
+            recordLibraryClass(fqn)
+            return
+        }
 
         val path = psiFile.virtualFile.path
         val (scope, name) = separateQualifierAndName(fqn)
@@ -664,6 +812,85 @@ abstract class IncrementalContextBase(
         updatedSealed.putValue(classDeclaration.containingFile!!.relativeFile, LookupSymbolWrapper(name, scope))
     }
 
+    /** Records that a processor asked the Resolver for the class [fqn] by name. */
+    fun recordClasspathQuery(fqn: String) = recordClass(classpathQueriesKey, fqn)
+
+    /** Records that a processor asked the Resolver for the declarations in [packageName]. */
+    fun recordPackageQuery(packageName: String) = recordPackageScan(classpathQueriesKey, packageName)
+
+    /**
+     * Records that a processor asked the Resolver for a top-level callable named [name] in the root package `""`.
+     * Unlike `recordPackageQuery("")`, this avoids recording a root-package wildcard scan (which every classpath
+     * change would hit) and instead relies on exact member lookup plus facade tracking.
+     */
+    fun recordRootTopLevelQuery(name: String, resolvedFacadeFqns: Iterable<String>) {
+        if (!isIncremental) return
+        record(classpathQueriesKey, "", name)
+        record(classpathQueriesKey, "", PACKAGE_LOOKUP_MARKER)
+        for (fqn in resolvedFacadeFqns) {
+            recordClass(classpathQueriesKey, fqn)
+        }
+    }
+
+    /** Records that a processor saw the library class [fqn]. */
+    fun recordLibraryClass(fqn: String) = recordClass(librarySymbolsKey, fqn)
+
+    /**
+     * Records that a processor saw something in the library package [packageName] that can be affected by added or
+     * removed classes in that package, e.g. the subclasses of a library sealed class or a library typealias.
+     *
+     * Note: KAPT's `ClassAbiExtractor` strips `@kotlin.Metadata` when hashing classfiles, so metadata-only edits
+     * (such as editing an existing typealias target or sealed-subclass list without adding/removing classes) are not
+     * reported in [changedClasses].
+     */
+    fun recordLibraryPackage(packageName: String) = recordPackageScan(librarySymbolsKey, packageName)
+
+    /**
+     * Records that the source file at [filePath] performed a package-scope lookup in [packageName], gating facade
+     * inspection in [lookupsOfChangedClasses] for that package.
+     */
+    fun recordPackageLookupMarker(filePath: String, packageName: String) {
+        if (!isIncremental) return
+        symbolLookupTracker.record(filePath, packageName, PACKAGE_LOOKUP_MARKER)
+    }
+
+    /**
+     * Records that the source file at [filePath] depends on the library JVM class [fqn] (e.g. a file facade or
+     * multifile part declaring a top-level callable looked up by that file).
+     */
+    fun recordSourceClassLookup(filePath: String, fqn: String) {
+        if (!isIncremental) return
+        val (scope, name) = separateQualifierAndName(fqn.replace('$', '.'))
+        symbolLookupTracker.record(filePath, scope, name)
+    }
+
+    /**
+     * Conservatively records a package scan of [packageName] for the source file at [filePath] when resolving
+     * specific facade classes fails unexpectedly.
+     */
+    fun recordSourcePackageScan(filePath: String, packageName: String) {
+        if (!isIncremental) return
+        symbolLookupTracker.record(filePath, packageName, PACKAGE_SCAN)
+    }
+
+    // Nested classes are spelled with dots, like changedClasses.
+    private fun recordClass(key: File, fqn: String) {
+        val (scope, name) = separateQualifierAndName(fqn.replace('$', '.'))
+        record(key, scope, name)
+    }
+
+    private fun recordPackageScan(key: File, packageName: String) = record(key, packageName, PACKAGE_SCAN)
+
+    private fun record(key: File, scope: String, name: String) {
+        if (!isIncremental)
+            return
+
+        symbolLookupTracker.record(key.lookupPath().path, scope, name)
+    }
+
+    // Paths in the lookup storage must be absolute: they are read back relative to baseDir.
+    private fun File.lookupPath() = File(baseDir, path)
+
     protected open fun logBeforeCacheFlush(outputs: Set<File>, sourceToOutputs: Map<File, Set<File>>) {
         logSourceToOutputs(outputs, sourceToOutputs)
     }
@@ -679,6 +906,21 @@ abstract class IncrementalContextBase(
     protected fun mkLogFile(fileName: String): File = mkFileInLogDir(fileName)
         .also { it.appendText("=== Build $buildTime ===\n") }
 }
+
+// The name under which a scan of all declarations in a package is recorded.
+private const val PACKAGE_SCAN = "*"
+
+// Recorded per file under a package scope when that file looked up any member in the package, so
+// lookupsOfChangedClasses can skip reading classpath .class files for packages no file queried.
+internal const val PACKAGE_LOOKUP_MARKER = "<package>"
+
+// The packages in which a scan finds the changed class [fqn] or one of its outer classes: "a.b.C.D" is found by scans
+// of "a.b.C", "a.b", "a" and "". Nested classes are spelled with dots in changedClasses, so outer classes can't be told
+// apart from packages.
+private fun enclosingScopes(fqn: String): Sequence<String> =
+    generateSequence(fqn.substringBeforeLast('.', "")) { scope ->
+        if (scope.isEmpty()) null else scope.substringBeforeLast('.', "")
+    }
 
 internal class DirtinessPropagator(
     private val lookupCache: LookupStorageWrapper,

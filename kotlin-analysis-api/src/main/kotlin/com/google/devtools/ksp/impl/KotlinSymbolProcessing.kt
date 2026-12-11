@@ -506,6 +506,11 @@ class KotlinSymbolProcessing(
 
         val anyChangesWildcard = AnyChanges(kspConfig.projectBaseDir)
         val dualLookupTracker = DualLookupTracker()
+        val classpathRoots = if (kspConfig is KSPJvmConfig) {
+            (kspConfig.libraries + kspConfig.friends).distinct()
+        } else {
+            emptyList()
+        }
         val incrementalContext = IncrementalContextAA(
             kspConfig.incremental,
             dualLookupTracker,
@@ -517,6 +522,7 @@ class KotlinSymbolProcessing(
             kspConfig.modifiedSources,
             kspConfig.removedSources,
             kspConfig.changedClasses,
+            classpathRoots,
         )
         if (incrementalContext.tryEarlyExitIfClean(::listAllSourceFiles)) {
             return ExitCode.OK
@@ -667,6 +673,11 @@ class KotlinSymbolProcessing(
                 }
 
                 if (!logger.hasError) {
+                    if (kspConfig is KSPJvmConfig) {
+                        incrementalContext.closeFilesOnException {
+                            incrementalContext.recordLibraryTopLevelLookups(dualLookupTracker)
+                        }
+                    }
                     incrementalContext.updateCachesAndOutputs(
                         allDirtyKSFiles,
                         codeGenerator.outputs,

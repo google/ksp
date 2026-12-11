@@ -1388,10 +1388,10 @@ internal val KSNode.definitionOrigin: Origin
 /**
  * Returns the qualifier and name of [fqn].
  *
- * E.g., if `fqn = a.b.c.f`, then it returns `a.b.c, f`.
+ * E.g., if `fqn = a.b.c.f`, then it returns `a.b.c, f`; if `fqn = Foo` (root package), then it returns `"", Foo`.
  */
 internal fun separateQualifierAndName(fqn: String): Pair<String, String> {
-    val scope = fqn.substringBeforeLast('.', "<anonymous>")
+    val scope = fqn.substringBeforeLast('.', "")
     val name = fqn.substringAfterLast('.')
     return scope to name
 }

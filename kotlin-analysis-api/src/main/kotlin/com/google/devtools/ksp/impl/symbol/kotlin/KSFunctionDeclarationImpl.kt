@@ -24,6 +24,7 @@ import com.google.devtools.ksp.common.impl.KSNameImpl
 import com.google.devtools.ksp.common.lazyMemoizedSequence
 import com.google.devtools.ksp.common.toKSModifiers
 import com.google.devtools.ksp.impl.ResolverAAImpl
+import com.google.devtools.ksp.impl.recordIfFromLibrary
 import com.google.devtools.ksp.impl.recordLookupForPropertyOrMethod
 import com.google.devtools.ksp.impl.recordLookupWithSupertypes
 import com.google.devtools.ksp.impl.symbol.java.KSAnnotationJavaImpl
@@ -330,6 +331,10 @@ sealed class KSFunctionDeclarationImpl : KSFunctionDeclaration, AbstractKSDeclar
 private class KSFunctionDeclarationAAImpl(
     override val ktFunctionSymbol: KaFunctionSymbol
 ) : KSFunctionDeclaration, KSFunctionDeclarationImpl() {
+    init {
+        recordIfFromLibrary(ktFunctionSymbol)
+    }
+
     companion object : KSObjectCache<KaFunctionSymbol, KSFunctionDeclarationAAImpl>() {
         fun getCached(symbol: KaFunctionSymbol) = cache.getOrPut(symbol) {
             KSFunctionDeclarationAAImpl(symbol)

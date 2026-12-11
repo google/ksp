@@ -34,10 +34,13 @@ import com.intellij.psi.PsiAnnotationMemberValue
 import com.intellij.psi.PsiArrayInitializerMemberValue
 import com.intellij.psi.PsiArrayType
 import com.intellij.psi.PsiClass
+import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiField
+import com.intellij.psi.PsiJavaFile
 import com.intellij.psi.PsiLiteralValue
 import com.intellij.psi.PsiPrimitiveType
 import com.intellij.psi.PsiReference
+import com.intellij.psi.PsiReferenceExpression
 import com.intellij.psi.PsiType
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.analysis.api.types.KaType
@@ -126,11 +129,19 @@ fun calcValue(value: PsiAnnotationMemberValue?, parent: KSNode?): Any? {
     }
     if (value is PsiAnnotation) {
         value.qualifiedName?.let { fqn ->
-            parent?.findParentDeclaration()?.let { decl ->
+            val decl = parent?.findParentDeclaration()
+            if (decl != null) {
                 recordClassReferenceLookup(fqn, decl)
+            } else {
+                (value.containingFile as? PsiJavaFile)?.let {
+                    ResolverAAImpl.instance.incrementalContext.recordLookup(it, fqn)
+                }
             }
         }
         return KSAnnotationJavaImpl.getCached(value, null)
+    }
+    if (value != null) {
+        recordAnnotationMemberValueLookups(value)
     }
     val result = when (value) {
         is PsiReference -> value.resolve()?.let { resolved ->
@@ -162,8 +173,13 @@ fun calcValue(value: PsiAnnotationMemberValue?, parent: KSNode?): Any? {
                         .getClassDeclarationByName(component.canonicalText)?.asStarProjectedType()
                         ?.also { ksType ->
                             ksType.toKaType()?.let { kaType ->
-                                parent?.findParentDeclaration()?.let { decl ->
+                                val decl = parent?.findParentDeclaration()
+                                if (decl != null) {
                                     recordClassReferenceLookup(kaType, decl)
+                                } else {
+                                    (value?.containingFile as? PsiJavaFile)?.let {
+                                        ResolverAAImpl.instance.incrementalContext.recordLookup(it, component.canonicalText)
+                                    }
                                 }
                             }
                         }
@@ -181,8 +197,13 @@ fun calcValue(value: PsiAnnotationMemberValue?, parent: KSNode?): Any? {
                 .getClassDeclarationByName(result.canonicalText)?.asStarProjectedType()
                 ?.also { ksType ->
                     ksType.toKaType()?.let { kaType ->
-                        parent?.findParentDeclaration()?.let { decl ->
+                        val decl = parent?.findParentDeclaration()
+                        if (decl != null) {
                             recordClassReferenceLookup(kaType, decl)
+                        } else {
+                            (value?.containingFile as? PsiJavaFile)?.let {
+                                ResolverAAImpl.instance.incrementalContext.recordLookup(it, result.canonicalText)
+                            }
                         }
                     }
                 }
@@ -212,4 +233,32 @@ fun calcValue(value: PsiAnnotationMemberValue?, parent: KSNode?): Any? {
 
         else -> result
     }
+}
+
+/**
+ * Records lookups on the containing classes of every referenced [PsiField] (constants, enum entries) inside [value],
+ * including compound constant expressions such as `Consts.A + Consts.B`.
+ */
+private fun recordAnnotationMemberValueLookups(value: PsiAnnotationMemberValue) {
+    val incrementalContext = ResolverAAImpl.instance.incrementalContext
+    if (!incrementalContext.isIncremental) return
+    val psiJavaFile = value.containingFile as? PsiJavaFile ?: return
+    fun visit(element: PsiElement) {
+        if (element is PsiReferenceExpression) {
+            when (val resolved = element.resolve()) {
+                is PsiField -> resolved.containingClass?.qualifiedName?.let { classFqn ->
+                    incrementalContext.recordLookup(psiJavaFile, classFqn)
+                }
+                is PsiClass -> resolved.qualifiedName?.let { classFqn ->
+                    incrementalContext.recordLookup(psiJavaFile, classFqn)
+                }
+            }
+        }
+        var child = element.firstChild
+        while (child != null) {
+            visit(child)
+            child = child.nextSibling
+        }
+    }
+    visit(value)
 }
