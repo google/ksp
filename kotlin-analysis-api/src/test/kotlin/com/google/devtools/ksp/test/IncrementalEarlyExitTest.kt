@@ -37,7 +37,9 @@ import com.google.devtools.ksp.processing.SymbolProcessor
 import com.google.devtools.ksp.processing.SymbolProcessorProvider
 import com.google.devtools.ksp.symbol.FileLocation
 import com.google.devtools.ksp.symbol.KSAnnotated
+import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFile
+import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSVisitor
 import com.google.devtools.ksp.symbol.Origin
 import org.jetbrains.kotlin.incremental.components.Position
@@ -292,6 +294,40 @@ class IncrementalEarlyExitTest {
         assertEquals("gen", File(out, "kotlin/p1/AGen.kt").readText())
     }
 
+    @Test
+    fun `isolating outputs are invalidated when a Kotlin library top-level function changes`() {
+        a.writeText("package p1\nval v = listOf(1)\n")
+        val resolves = processor { resolver, codeGenerator ->
+            val file = resolver.getAllFiles().single()
+            file.declarations.filterIsInstance<KSPropertyDeclaration>().single().type.resolve()
+            codeGenerator.createNewFile(Dependencies(false, file), "p1", "Gen").use { it.write("gen".toByteArray()) }
+        }
+        val libs = listOf(STDLIB_JAR)
+        runKsp(resolves, libraries = libs)
+
+        assertTrue(processes(resolves, changed = listOf("kotlin.collections.CollectionsKt"), libraries = libs))
+        assertTrue(
+            processes(resolves, changed = listOf("kotlin.collections.CollectionsKt__CollectionsKt"), libraries = libs)
+        )
+        assertFalse(processes(resolves, changed = listOf("java.util.concurrent.Executors"), libraries = libs))
+    }
+
+    @Test
+    fun `isolating outputs are invalidated when a Kotlin library top-level const in an annotation changes`() {
+        a.writeText("package p1\nannotation class Anno(val n: Int)\n@Anno(kotlin.io.DEFAULT_BUFFER_SIZE)\nclass A\n")
+        val resolves = processor { resolver, codeGenerator ->
+            val cls = resolver.getSymbolsWithAnnotation("p1.Anno").filterIsInstance<KSClassDeclaration>().single()
+            cls.annotations.single().arguments.single().value
+            codeGenerator.createNewFile(Dependencies(false, cls.containingFile!!), "p1", "Gen")
+                .use { it.write("gen".toByteArray()) }
+        }
+        val libs = listOf(STDLIB_JAR)
+        runKsp(resolves, libraries = libs)
+
+        assertTrue(processes(resolves, changed = listOf("kotlin.io.ConstantsKt"), libraries = libs))
+        assertFalse(processes(resolves, changed = listOf("java.util.concurrent.Executors"), libraries = libs))
+    }
+
     private fun src(path: String) = File(base, "src/main/kotlin/$path").apply {
         parentFile.mkdirs()
         writeText(if (extension == "java") "package p1; class $nameWithoutExtension {}" else "package p1")
@@ -371,26 +407,46 @@ class IncrementalEarlyExitTest {
         codeGenerator.createNewFile(Dependencies(false, *files), "p1", "AGen").use { it.write("gen".toByteArray()) }
     }
 
-    private fun runKsp(provider: SymbolProcessorProvider, changed: List<String> = emptyList(), log: Boolean = false) =
-        runKsp(Supplier { listOf(provider) }, changed, log)
+    /** Runs KSP with [provider] and returns whether it processed, i.e. created the processors. */
+    private fun processes(
+        provider: SymbolProcessorProvider,
+        changed: List<String>,
+        libraries: List<File> = emptyList(),
+    ): Boolean {
+        var created = false
+        runKsp(SymbolProcessorProvider { created = true; provider.create(it) }, changed, libraries = libraries)
+        return created
+    }
+
+    private fun runKsp(
+        provider: SymbolProcessorProvider,
+        changed: List<String> = emptyList(),
+        log: Boolean = false,
+        libraries: List<File> = emptyList(),
+    ) = runKsp(Supplier { listOf(provider) }, changed, log, libraries)
 
     private fun runKsp(
         providers: Supplier<List<SymbolProcessorProvider>>,
         changed: List<String> = emptyList(),
         log: Boolean = false,
+        libraries: List<File> = emptyList(),
     ) {
-        val exitCode = KotlinSymbolProcessing(config(changed, log), providers, CommandLineKSPLogger()).execute()
+        val exitCode = KotlinSymbolProcessing(config(changed, log, libraries), providers, CommandLineKSPLogger()).execute()
         assertEquals(KotlinSymbolProcessing.ExitCode.OK, exitCode)
     }
 
-    private fun config(changed: List<String> = emptyList(), log: Boolean = false): KSPJvmConfig {
+    private fun config(
+        changed: List<String> = emptyList(),
+        log: Boolean = false,
+        libraries: List<File> = emptyList(),
+    ): KSPJvmConfig {
         val srcRoot = a.parentFile.parentFile
         return KSPJvmConfig.Builder().apply {
             moduleName = "test"
             sourceRoots = listOf(srcRoot)
             javaSourceRoots = listOf(srcRoot) // Overlaps with sourceRoots, as in a typical Gradle setup.
             commonSourceRoots = emptyList()
-            libraries = emptyList()
+            this.libraries = libraries
             friends = emptyList()
             jdkHome = JDK_HOME
             jvmTarget = "17"
@@ -441,5 +497,7 @@ class IncrementalEarlyExitTest {
         const val ANY_CHANGES = "<any>"
         @JvmStatic
         val JDK_HOME = File(System.getProperty("java.home"))
+        @JvmStatic
+        val STDLIB_JAR = File(Unit::class.java.protectionDomain.codeSource.location.toURI())
     }
 }
