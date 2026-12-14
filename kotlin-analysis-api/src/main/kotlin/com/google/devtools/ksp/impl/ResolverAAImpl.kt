@@ -80,7 +80,6 @@ import com.google.devtools.ksp.impl.symbol.util.BinaryClassInfoCache
 import com.google.devtools.ksp.impl.symbol.util.DeclarationOrdering
 import com.google.devtools.ksp.impl.symbol.util.extractThrowsFromClassFile
 import com.google.devtools.ksp.impl.symbol.util.getFileContent
-import com.google.devtools.ksp.impl.symbol.util.getVirtualFile
 import com.google.devtools.ksp.isAbstract
 import com.google.devtools.ksp.isConstructor
 import com.google.devtools.ksp.isOpen
@@ -142,6 +141,8 @@ import org.jetbrains.kotlin.fir.types.isRaw
 import org.jetbrains.kotlin.fir.types.typeContext
 import org.jetbrains.kotlin.load.java.JvmAbi
 import org.jetbrains.kotlin.load.kotlin.TypeMappingMode
+import org.jetbrains.kotlin.load.kotlin.VirtualFileFinder
+import org.jetbrains.kotlin.load.kotlin.VirtualFileFinderFactory
 import org.jetbrains.kotlin.load.kotlin.getOptimalModeForReturnType
 import org.jetbrains.kotlin.load.kotlin.getOptimalModeForValueParameter
 import org.jetbrains.kotlin.name.ClassId
@@ -208,6 +209,9 @@ class ResolverAAImpl(
     lateinit var functionAsMemberOfCache: MutableMap<Pair<KSFunctionDeclaration, KSType>, KSFunction>
     val javaFileManager = project.getService(JavaFileManager::class.java) as KotlinCliJavaFileManagerImpl
     private val classBinaryCache = ClsKotlinBinaryClassCache()
+    private val virtualFileFinder: VirtualFileFinder by lazy {
+        analyze { VirtualFileFinderFactory.getInstance(project).create(analysisScope) }
+    }
     private val packageInfoFiles by lazyMemoizedSequence {
         allKSFiles.filter { it.fileName == "package-info.java" }.asSequence()
     }
@@ -461,7 +465,6 @@ class ResolverAAImpl(
         }
 
         require(container is AbstractKSDeclarationImpl)
-        val fileManager = instance.javaFileManager
         var parentClass: KSNode = container
         while (parentClass.parent != null &&
             (parentClass !is KSClassDeclarationImpl || parentClass.ktClassOrObjectSymbol.classId == null)
@@ -480,7 +483,10 @@ class ResolverAAImpl(
         }
 
         val classId = parentClass.ktClassOrObjectSymbol.classId ?: return container.declarations
-        val virtualFile = classId.getVirtualFile(fileManager) ?: return container.declarations
+        // Look up the class file directly via VirtualFileFinder rather than ClassId.getVirtualFile:
+        // with usePsiClassFilesReading = true, KotlinCliJavaFileManagerImpl returns the enclosing
+        // top-level .class file for nested classes.
+        val virtualFile = virtualFileFinder.findVirtualFileWithHeader(classId) ?: return container.declarations
         val kotlinClass = classBinaryCache.getKotlinBinaryClass(virtualFile) ?: return container.declarations
         val declarationOrdering = DeclarationOrdering(kotlinClass)
 
