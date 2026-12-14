@@ -1,21 +1,18 @@
-* @hfmehmed @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
+* @hfmehmed @google/ksp-team
 
-/api/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
-/symbol-processing/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
-/kotlin-analysis-api/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
+/api/ @google/ksp-team
+/symbol-processing/ @google/ksp-team
+/kotlin-analysis-api/ @google/ksp-team
 
-/benchmark/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
-/test-utils/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
-/common-util/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
-/common-deps/ @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
+/benchmark/ @google/ksp-team
+/test-utils/ @google/ksp-team
+/common-util/ @google/ksp-team
+/common-deps/ @google/ksp-team
 
-/buildSrc/ @hfmehmed @jaschdoc
-/gradle/ @hfmehmed @jaschdoc
+# Add hfmehmed as code owner to all gradle files regardless of path
+build.gradle.kts @hfmehmed @google/ksp-team
+settings.gradle.kts @hfmehmed @google/ksp-team
+gradle.properties @hfmehmed @google/ksp-team
+gradlew @hfmehmed @google/ksp-team
+gradlew.bat @hfmehmed @google/ksp-team
 
-build.gradle.kts @hfmehmed @jaschdoc
-settings.gradle.kts @hfmehmed @jaschdoc
-gradle.properties @hfmehmed @jaschdoc
-gradlew @hfmehmed @jaschdoc
-gradlew.bat @hfmehmed @jaschdoc
-
-/integration-tests/src/test/resources/ @hfmehmed @jaschdoc @troelsbjerre @francescoo22 @spawankartik-google @mlutze
