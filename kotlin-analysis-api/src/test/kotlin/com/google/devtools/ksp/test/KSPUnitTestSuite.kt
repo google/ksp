@@ -764,6 +764,13 @@ abstract class KSPUnitTestSuite(
         runKSPTest("mangledNames.kt")
     }
 
+    @TestMetadata("markdownDocString.kt")
+    @Test
+    @Bug("https://github.com/google/ksp/issues/3351", BugState.OPEN)
+    fun testMarkdownDocString() {
+        runFailingKSPTest("markdownDocString.kt")
+    }
+
     @TestMetadata("getSymbolsWithAnnotation/metaAnnotations.kt")
     @Test
     fun testMetaAnnotations() {
