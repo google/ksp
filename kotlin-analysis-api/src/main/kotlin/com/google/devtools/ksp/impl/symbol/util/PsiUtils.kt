@@ -22,7 +22,10 @@ import com.google.devtools.ksp.impl.symbol.kotlin.toLocation
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.Modifier
 import com.intellij.psi.PsiComment
+import com.intellij.psi.PsiDocCommentBase
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiWhiteSpace
+import com.intellij.psi.javadoc.PsiDocComment
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -32,20 +35,63 @@ import org.jetbrains.kotlin.psi.KtModifierListOwner
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.psiUtil.siblings
 
-private fun parseDocString(raw: String): String? {
-    val t1 = raw.trim()
-    if (!t1.startsWith("/**") || !t1.endsWith("*/"))
+private val LINE_SEPARATORS = listOf("\r\n", "\n", "\r")
+
+private fun String.detectLineSeparator(): String = findAnyOf(LINE_SEPARATORS)?.second ?: ""
+
+/** Parses a traditional `/** ... */` KDoc or Javadoc comment into its doc string content. */
+private fun parseClassicDocString(raw: String): String? {
+    val trimmed = raw.trim()
+    if (!trimmed.startsWith("/**") || !trimmed.endsWith("*/"))
         return null
-    val lineSep = t1.findAnyOf(listOf("\r\n", "\n", "\r"))?.second ?: ""
-    return t1.trim('/').trim('*').lines().joinToString(lineSep) {
+    val lineSep = trimmed.detectLineSeparator()
+    return trimmed.trim('/').trim('*').lines().joinToString(lineSep) {
         it.trimStart().trimStart('*')
     }
 }
 
-fun PsiElement.getDocString(): String? =
-    this.firstChild.siblings().firstOrNull { it is PsiComment }?.let {
-        parseDocString(it.text)
+/**
+ * Parses a Java JEP 467 Markdown documentation comment (`/// ...`) by stripping each line's
+ * leading whitespace and `///` prefix, then removing common incidental indentation while preserving
+ * trailing whitespace.
+ */
+private fun parseMarkdownDocString(raw: String): String? {
+    val trimmed = raw.trim('\r', '\n')
+    val firstNonWs = trimmed.indexOfFirst { !Character.isWhitespace(it) }
+    if (firstNonWs == -1 || !trimmed.startsWith("///", startIndex = firstNonWs))
+        return null
+    val lineSep = trimmed.detectLineSeparator()
+    val strippedLines = trimmed.lines().map { line ->
+        // JEP 467: strip optional leading whitespace and only the initial three slashes.
+        line.trimStart { Character.isWhitespace(it) }.removePrefix("///")
     }
+    var minIndent = Int.MAX_VALUE
+    for (line in strippedLines) {
+        val indent = line.indexOfFirst { !Character.isWhitespace(it) }
+        if (indent != -1 && indent < minIndent) {
+            minIndent = indent
+        }
+    }
+    val effectiveIndent = if (minIndent == Int.MAX_VALUE) 0 else minIndent
+    return strippedLines.joinToString(lineSep) { line ->
+        if (effectiveIndent == 0) line else line.drop(effectiveIndent)
+    }
+}
+
+/** Returns the parsed doc string attached to this PSI element, or `null` if none exists. */
+fun PsiElement.getDocString(): String? =
+    // Stop before the first non-whitespace/non-comment child so we never descend past declaration
+    // headers into class or enum bodies, and pick the nearest PsiDocCommentBase before the declaration.
+    this.firstChild
+        ?.siblings()
+        ?.takeWhile { it is PsiWhiteSpace || it is PsiComment }
+        ?.lastOrNull { it is PsiDocCommentBase }
+        ?.let { comment ->
+            when {
+                comment is PsiDocComment && comment.isMarkdownComment -> parseMarkdownDocString(comment.text)
+                else -> parseClassicDocString(comment.text)
+            }
+        }
 
 fun KtModifierListOwner.toKSModifiers(): Set<Modifier> {
     val modifierList = this.modifierList

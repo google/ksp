@@ -28,6 +28,7 @@ import com.google.devtools.ksp.impl.recordLookupForPropertyOrMethod
 import com.google.devtools.ksp.impl.recordLookupWithSupertypes
 import com.google.devtools.ksp.impl.symbol.java.KSAnnotationJavaImpl
 import com.google.devtools.ksp.impl.symbol.kotlin.resolved.KSTypeReferenceResolvedImpl
+import com.google.devtools.ksp.impl.symbol.util.getDocString
 import com.google.devtools.ksp.isConstructor
 import com.google.devtools.ksp.isPublic
 import com.google.devtools.ksp.symbol.ClassKind
@@ -421,6 +422,10 @@ private class KSFunctionDeclarationPsiImpl(
 
     // Java doesn't have extension receivers.
     override val extensionReceiver: KSTypeReference? = null
+
+    override val docString: String? by lazy {
+        psiMethod.getDocString()
+    }
 }
 
 /**
