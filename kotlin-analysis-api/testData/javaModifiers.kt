@@ -141,6 +141,21 @@
 // TypeAliasInKt: Visibility: PRIVATE
 // TypeAliasInLib: Modifiers: [FINAL, PUBLIC]
 // TypeAliasInLib: Visibility: PUBLIC
+// dependencyPkg.jvmNameTopLevelSynchronizedFun: FINAL PUBLIC : FINAL JAVA_SYNCHRONIZED PUBLIC
+// EXPECT ENABLE_BACKING_FIELDS = TRUE: dependencyPkg.jvmNameTopLevelTransientProperty.field: FINAL PRIVATE : FINAL PRIVATE
+// dependencyPkg.jvmNameTopLevelTransientProperty: FINAL PUBLIC : FINAL JAVA_TRANSIENT PUBLIC
+// EXPECT ENABLE_BACKING_FIELDS = TRUE: dependencyPkg.jvmNameTopLevelVolatileProperty.field: PRIVATE : PRIVATE
+// dependencyPkg.jvmNameTopLevelVolatileProperty: FINAL PUBLIC : JAVA_VOLATILE PUBLIC
+// dependencyPkg.pkgTopLevelSynchronizedFun: FINAL PUBLIC : FINAL JAVA_SYNCHRONIZED PUBLIC
+// EXPECT ENABLE_BACKING_FIELDS = TRUE: dependencyPkg.pkgTopLevelTransientProperty.field: FINAL PRIVATE : FINAL PRIVATE
+// dependencyPkg.pkgTopLevelTransientProperty: FINAL PUBLIC : FINAL JAVA_TRANSIENT PUBLIC
+// EXPECT ENABLE_BACKING_FIELDS = TRUE: dependencyPkg.pkgTopLevelVolatileProperty.field: PRIVATE : PRIVATE
+// dependencyPkg.pkgTopLevelVolatileProperty: FINAL PUBLIC : JAVA_VOLATILE PUBLIC
+// topLevelSynchronizedFun: FINAL PUBLIC : FINAL JAVA_SYNCHRONIZED PUBLIC
+// EXPECT ENABLE_BACKING_FIELDS = TRUE: topLevelTransientProperty.field: FINAL PRIVATE : FINAL PRIVATE
+// topLevelTransientProperty: FINAL PUBLIC : FINAL JAVA_TRANSIENT PUBLIC
+// EXPECT ENABLE_BACKING_FIELDS = TRUE: topLevelVolatileProperty.field: PRIVATE : PRIVATE
+// topLevelVolatileProperty: FINAL PUBLIC : JAVA_VOLATILE PUBLIC
 // END
 // MODULE: module1
 // FILE: ALib.kt
@@ -197,6 +212,40 @@ open class DependencyOuterKotlinClass {
     @Synchronized
     fun synchronizedFun(): String = ""
 }
+
+@Transient
+val topLevelTransientProperty: String = ""
+
+@Volatile
+var topLevelVolatileProperty: String = ""
+
+@Synchronized
+fun topLevelSynchronizedFun(): String = ""
+
+// FILE: DependencyPackageTopLevel.kt
+package dependencyPkg
+
+@Transient
+val pkgTopLevelTransientProperty: String = ""
+
+@Volatile
+var pkgTopLevelVolatileProperty: String = ""
+
+@Synchronized
+fun pkgTopLevelSynchronizedFun(): String = ""
+
+// FILE: DependencyJvmNameTopLevel.kt
+@file:JvmName("DependencyCustomFacade")
+package dependencyPkg
+
+@Transient
+val jvmNameTopLevelTransientProperty: String = ""
+
+@Volatile
+var jvmNameTopLevelVolatileProperty: String = ""
+
+@Synchronized
+fun jvmNameTopLevelSynchronizedFun(): String = ""
 // MODULE: main(module1)
 // FILE: ASrc.kt
 private typealias TypeAliasInKt = Int
