@@ -14,8 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// This is a copy of annotationArrayValueType.kt with a different expected output.
-// Keep the source fixtures in both files in sync.
 // TEST PROCESSOR: AnnotationArrayTypedValueProcessor
 // PROCESSOR INPUT: JavaAnnotation, KotlinAnnotation, TypedAnnotation, JavaPrimitiveAnnotation, KotlinPrimitiveAnnotation, UnsignedAnnotation, NullableAnnotation, KotlinArrayValues
 // EXPECTED:
@@ -26,10 +24,10 @@
 // EmptyArrayAnnotated @KotlinArrayValues strings = ArrayValue[]
 // JavaAnnotated @JavaAnnotation args = ArrayValue[AnnotationClass(NestedAnnotation(value=Primitive(KSString("one")))), AnnotationClass(NestedAnnotation(value=Primitive(KSString("two"))))]
 // JavaAnnotated @KotlinAnnotation args = ArrayValue[AnnotationClass(KotlinNestedAnnotation(value=Primitive(KSString("one")))), AnnotationClass(KotlinNestedAnnotation(value=Primitive(KSString("two"))))]
-// JavaAnnotated @TypedAnnotation klass = ReflectionClassReference(String)
+// JavaAnnotated @TypedAnnotation klass = ClassReference(String)
 // JavaAnnotated @TypedAnnotation mode = EnumEntry(TestMode.FIRST)
 // JavaAnnotated @TypedAnnotation number = Primitive(KSInt(9))
-// JavaArrayAnnotated @KotlinArrayValues classes = ArrayValue[ReflectionClassReference(String)]
+// JavaArrayAnnotated @KotlinArrayValues classes = ArrayValue[ClassReference(String)]
 // JavaArrayAnnotated @KotlinArrayValues entries = ArrayValue[EnumEntry(TestMode.FIRST)]
 // JavaArrayAnnotated @KotlinArrayValues nested = AnnotationClass(KotlinNestedAnnotation(value=Primitive(KSString("java-nested"))))
 // JavaArrayAnnotated @KotlinArrayValues numbers = ArrayValue[Primitive(KSInt(3)), Primitive(KSInt(4))]
@@ -55,10 +53,10 @@
 // JavaPrimitiveAnnotated @KotlinPrimitiveAnnotation stringValue = Primitive(KSString("java"))
 // KotlinAnnotated @JavaAnnotation args = ArrayValue[AnnotationClass(NestedAnnotation(value=Primitive(KSString("one")))), AnnotationClass(NestedAnnotation(value=Primitive(KSString("two"))))]
 // KotlinAnnotated @KotlinAnnotation args = ArrayValue[AnnotationClass(KotlinNestedAnnotation(value=Primitive(KSString("one")))), AnnotationClass(KotlinNestedAnnotation(value=Primitive(KSString("two"))))]
-// KotlinAnnotated @TypedAnnotation klass = ReflectionClassReference(String)
+// KotlinAnnotated @TypedAnnotation klass = ClassReference(String)
 // KotlinAnnotated @TypedAnnotation mode = EnumEntry(TestMode.FIRST)
 // KotlinAnnotated @TypedAnnotation number = Primitive(KSInt(7))
-// KotlinArrayAnnotated @KotlinArrayValues classes = ArrayValue[ReflectionClassReference(String), ReflectionClassReference(Int)]
+// KotlinArrayAnnotated @KotlinArrayValues classes = ArrayValue[ClassReference(String), ClassReference(Int)]
 // KotlinArrayAnnotated @KotlinArrayValues entries = ArrayValue[EnumEntry(TestMode.FIRST)]
 // KotlinArrayAnnotated @KotlinArrayValues nested = AnnotationClass(KotlinNestedAnnotation(value=Primitive(KSString("nested"))))
 // KotlinArrayAnnotated @KotlinArrayValues numbers = ArrayValue[Primitive(KSInt(1)), Primitive(KSInt(2))]

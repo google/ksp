@@ -21,6 +21,7 @@ import com.google.devtools.ksp.ApiFeatures
 import com.google.devtools.ksp.processing.Resolver
 import com.google.devtools.ksp.symbol.AnnotationClass
 import com.google.devtools.ksp.symbol.ArrayValue
+import com.google.devtools.ksp.symbol.ClassReference
 import com.google.devtools.ksp.symbol.EnumEntry
 import com.google.devtools.ksp.symbol.ErrorValue
 import com.google.devtools.ksp.symbol.KSAnnotated
@@ -42,7 +43,6 @@ import com.google.devtools.ksp.symbol.KSUInt
 import com.google.devtools.ksp.symbol.KSULong
 import com.google.devtools.ksp.symbol.KSUShort
 import com.google.devtools.ksp.symbol.Primitive
-import com.google.devtools.ksp.symbol.ReflectionClassReference
 import com.google.devtools.ksp.typedValue
 
 class AnnotationArrayTypedValueProcessor(
@@ -73,9 +73,9 @@ class AnnotationArrayTypedValueProcessor(
     private fun render(value: KSAnnotationValue?): String = when (value) {
         null -> "null"
         is Primitive -> "Primitive(${render(value.type)})"
-        is ReflectionClassReference -> "ReflectionClassReference(${value.type})"
+        is ClassReference -> "ClassReference(${value.type})"
         is EnumEntry -> "EnumEntry(${value.clazz.qualifiedName?.asString()})"
-        is AnnotationClass -> "AnnotationClass(${render(value.anno)})"
+        is AnnotationClass -> "AnnotationClass(${render(value.annotation)})"
         is ArrayValue -> value.values.joinToString(prefix = "ArrayValue[", postfix = "]") { render(it) }
         is ErrorValue -> "ErrorValue(${value.message}, ${value.value})"
     }

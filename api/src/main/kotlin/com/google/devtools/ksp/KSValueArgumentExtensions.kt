@@ -18,6 +18,7 @@ package com.google.devtools.ksp
 
 import com.google.devtools.ksp.symbol.AnnotationClass
 import com.google.devtools.ksp.symbol.ArrayValue
+import com.google.devtools.ksp.symbol.ClassReference
 import com.google.devtools.ksp.symbol.EnumEntry
 import com.google.devtools.ksp.symbol.ErrorValue
 import com.google.devtools.ksp.symbol.KSAnnotation
@@ -39,7 +40,6 @@ import com.google.devtools.ksp.symbol.KSULong
 import com.google.devtools.ksp.symbol.KSUShort
 import com.google.devtools.ksp.symbol.KSValueArgument
 import com.google.devtools.ksp.symbol.Primitive
-import com.google.devtools.ksp.symbol.ReflectionClassReference
 
 /**
  * Returns this annotation argument as a [KSAnnotationValue], or null if its value is null.
@@ -50,7 +50,7 @@ fun KSValueArgument.typedValue(): KSAnnotationValue? = value.toKSAnnotationValue
 
 /**
  * Wraps Boolean, numeric, character, and string values in [Primitive] with the matching
- * [com.google.devtools.ksp.symbol.KSPrimitiveType]. Class references become [ReflectionClassReference],
+ * [com.google.devtools.ksp.symbol.KSPrimitiveType]. Class references become [ClassReference],
  * enum entries become [EnumEntry], and nested annotations become [AnnotationClass]. Arrays and collections
  * become [ArrayValue], recursively converting their elements. Null is preserved, including within
  * arrays and collections. Any other value becomes [ErrorValue].
@@ -71,7 +71,7 @@ private fun Any?.toKSAnnotationValue(): KSAnnotationValue? =
         is UShort -> Primitive(KSUShort(this))
         is UInt -> Primitive(KSUInt(this))
         is ULong -> Primitive(KSULong(this))
-        is KSType -> ReflectionClassReference(this)
+        is KSType -> ClassReference(this)
         is KSClassDeclaration -> EnumEntry(this)
         is KSAnnotation -> AnnotationClass(this)
         is Array<*> -> ArrayValue(map { it.toKSAnnotationValue() }.toTypedArray())
