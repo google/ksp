@@ -664,6 +664,16 @@ abstract class IncrementalContextBase(
         updatedSealed.putValue(classDeclaration.containingFile!!.relativeFile, LookupSymbolWrapper(name, scope))
     }
 
+    /**
+     * Records that the source file at [filePath] depends on the library JVM class [fqn] (e.g. the file facade
+     * declaring a top-level callable looked up by that file).
+     */
+    fun recordSourceClassLookup(filePath: String, fqn: String) {
+        if (!isIncremental) return
+        val (scope, name) = separateQualifierAndName(fqn.replace('$', '.'))
+        symbolLookupTracker.record(filePath, scope, name)
+    }
+
     protected open fun logBeforeCacheFlush(outputs: Set<File>, sourceToOutputs: Map<File, Set<File>>) {
         logSourceToOutputs(outputs, sourceToOutputs)
     }

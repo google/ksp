@@ -328,6 +328,91 @@ class IncrementalCPIT(experimentalPsiResolution: Boolean) {
     }
 
     @Test
+    fun testTopLevelFunctionAndConstChanges() {
+        val gradleRunner = GradleRunner.create().withProjectDir(project.root)
+
+        val topConst = File(project.root, "l1/src/main/kotlin/p1/TopConst1.kt")
+        topConst.writeText("package p1\n\nconst val MyTopConst1 = \"v1\"\n")
+        File(project.root, "workload/src/main/kotlin/p1/K4.kt").writeText(
+            """
+            package p1
+
+            annotation class MyAnno(val s: String)
+
+            @MyAnno(MyTopConst1)
+            open class K4 {
+                val v = MyTopFunc1()
+            }
+            """.trimIndent()
+        )
+
+        gradleRunner.withArguments("clean", "assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:assemble")?.outcome)
+        }
+
+        File(project.root, "l1/src/main/kotlin/p1/TopFunc1.kt").writeText("package p1\n\nfun MyTopFunc1(): String = \"\"")
+        gradleRunner.withArguments("assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:kspKotlin")?.outcome)
+            val dirties = result.output.lines().filter { it.startsWith("w: [ksp]") }.toSet()
+            Assert.assertEquals(emptyMessage + setOf("w: [ksp] p1/K4.kt"), dirties)
+        }
+
+        topConst.writeText("package p1\n\nconst val MyTopConst1 = \"v2\"\n")
+        gradleRunner.withArguments("assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:kspKotlin")?.outcome)
+            val dirties = result.output.lines().filter { it.startsWith("w: [ksp]") }.toSet()
+            Assert.assertEquals(emptyMessage + setOf("w: [ksp] p1/K4.kt"), dirties)
+        }
+    }
+
+    @Test
+    fun testMultifileClassChanges() {
+        val gradleRunner = GradleRunner.create().withProjectDir(project.root)
+        // Two parts of the multifile class p1.Utils. Classpath changes are reported for the facade p1.Utils.
+        fun writeUtilsPart(name: String, declaration: String) =
+            File(project.root, "l1/src/main/kotlin/p1/$name.kt")
+                .writeText("@file:JvmMultifileClass\n@file:JvmName(\"Utils\")\n\npackage p1\n\n$declaration\n")
+        writeUtilsPart("UtilsFunc", "fun utilsFunc(): Int = 0")
+        writeUtilsPart("UtilsConst", "const val UTILS_CONST = \"v1\"")
+        File(project.root, "workload/src/main/kotlin/p1/K5.kt").writeText(
+            """
+            package p1
+
+            annotation class MyAnno(val s: String)
+
+            @MyAnno(UTILS_CONST)
+            open class K5 {
+                val v = utilsFunc()
+            }
+            """.trimIndent()
+        )
+        gradleRunner.withArguments("clean", "assemble").build()
+        val k5 = "w: [ksp] p1/K5.kt"
+
+        File(project.root, "l1/src/main/kotlin/p9/Unrelated.kt").apply { parentFile.mkdirs() }
+            .writeText("package p9\n\nclass Unrelated\n")
+        gradleRunner.withArguments("assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:kspKotlin")?.outcome)
+            val dirties = result.output.lines().filter { it.startsWith("w: [ksp]") }.toSet()
+            Assert.assertFalse(k5 in dirties)
+        }
+
+        writeUtilsPart("UtilsFunc", "fun utilsFunc(): String = \"\"")
+        gradleRunner.withArguments("assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:kspKotlin")?.outcome)
+            val dirties = result.output.lines().filter { it.startsWith("w: [ksp]") }.toSet()
+            Assert.assertEquals(emptyMessage + k5, dirties)
+        }
+
+        writeUtilsPart("UtilsConst", "const val UTILS_CONST = \"v2\"")
+        gradleRunner.withArguments("assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:kspKotlin")?.outcome)
+            val dirties = result.output.lines().filter { it.startsWith("w: [ksp]") }.toSet()
+            Assert.assertEquals(emptyMessage + k5, dirties)
+        }
+    }
+
+    @Test
     fun toggleIncrementalFlagsWithConfigurationCache() {
         toggleFlags("--configuration-cache")
     }
