@@ -667,6 +667,11 @@ class KotlinSymbolProcessing(
                 }
 
                 if (!logger.hasError) {
+                    if (kspConfig is KSPJvmConfig) {
+                        incrementalContext.closeFilesOnException {
+                            incrementalContext.recordLibraryTopLevelLookups(dualLookupTracker)
+                        }
+                    }
                     incrementalContext.updateCachesAndOutputs(
                         allDirtyKSFiles,
                         codeGenerator.outputs,
