@@ -40,10 +40,13 @@ import com.google.devtools.ksp.symbol.Origin
 import com.intellij.psi.PsiJavaFile
 import com.intellij.util.containers.MultiMap
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
+import org.jetbrains.kotlin.analysis.api.KaSession
+import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaFunctionSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaJavaFieldSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolOrigin
 import org.jetbrains.kotlin.analysis.api.symbols.markers.KaDeclarationContainerSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.typeParameters
 import org.jetbrains.kotlin.analysis.api.types.KaCapturedType
@@ -65,6 +68,8 @@ import org.jetbrains.kotlin.incremental.components.Position
 import org.jetbrains.kotlin.incremental.components.ScopeKind
 import org.jetbrains.kotlin.incremental.storage.FileToPathConverter
 import org.jetbrains.kotlin.incremental.update
+import org.jetbrains.kotlin.name.FqName
+import org.jetbrains.kotlin.name.Name
 import java.io.File
 import java.io.Writer
 
@@ -422,6 +427,32 @@ class IncrementalContextAA(
         }
     }
 
+    /**
+     * Resolves package-scope lookups recorded by FIR during this run and maps any library top-level callables
+     * (functions, properties, const vals) to their containing JVM class names, see [libraryJvmClassName].
+     *
+     * Must be called on the JVM processing thread after all rounds and `finish()`, while the Analysis API session is
+     * still alive, and before [updateCachesAndOutputs].
+     */
+    fun recordLibraryTopLevelLookups(tracker: DualLookupTracker) {
+        if (!isIncremental) return
+        val entries = tracker.packageLookups.entrySet().map { it.key to it.value.toList() }
+        if (entries.isEmpty()) return
+
+        analyze {
+            for ((lookupSymbol, files) in entries) {
+                val name = Name.identifierIfValid(lookupSymbol.name) ?: continue
+                val classNames = findTopLevelCallables(FqName(lookupSymbol.scope), name)
+                    .mapNotNullTo(mutableSetOf()) { libraryJvmClassName(it) }
+                for (filePath in files) {
+                    for (className in classNames) {
+                        recordSourceClassLookup(filePath, className)
+                    }
+                }
+            }
+        }
+    }
+
     private fun logLookupGraph(lookupRecords: Map<String, List<String>>) {
         if (!loggingOptions.incrementalLoggingEnabled) {
             return
@@ -482,6 +513,20 @@ internal fun recordGetSealedSubclasses(classDeclaration: KSClassDeclaration) {
         ResolverAAImpl.instance.incrementalContext.recordGetSealedSubclasses(classDeclaration)
     }
 }
+
+internal val KaSymbol.isFromLibrary: Boolean
+    get() = origin == KaSymbolOrigin.LIBRARY || origin == KaSymbolOrigin.JAVA_LIBRARY
+
+/**
+ * Returns the FQN of the JVM class declaring the top-level library callable [symbol], or null if [symbol] is not from
+ * a library or has no JVM class.
+ *
+ * For `@JvmMultifileClass` this is the facade (e.g. `CollectionsKt`), not the part (`CollectionsKt__CollectionsKt`).
+ * That is enough: when a part changes, the classpath snapshot reports the facade as changed too.
+ */
+@OptIn(KaExperimentalApi::class)
+internal fun KaSession.libraryJvmClassName(symbol: KaCallableSymbol): String? =
+    if (symbol.isFromLibrary) symbol.containingJvmClassName else null
 
 class LookupTrackerWrapperImpl(val lookupTracker: LookupTracker, val trackerLogFile: Writer?) : LookupTrackerWrapper {
     override val lookups: MultiMap<LookupSymbolWrapper, String>
