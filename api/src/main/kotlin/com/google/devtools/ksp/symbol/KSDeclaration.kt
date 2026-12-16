@@ -49,6 +49,9 @@ interface KSDeclaration : KSModifierListOwner, KSAnnotated, KSExpectActual {
      */
     val containingFile: KSFile?
 
-    /** The doc string enclosed by \/\*\* and \*\/ */
+    /**
+     * The doc string enclosed by `/**` and `*/`, or Java Markdown documentation comments
+     * prefixed by `///` (JEP 467).
+     */
     val docString: String?
 }
