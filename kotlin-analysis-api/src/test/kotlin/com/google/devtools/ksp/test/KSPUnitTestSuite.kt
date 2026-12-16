@@ -596,11 +596,11 @@ abstract class KSPUnitTestSuite(
         runKSPTest("innerTypes.kt")
     }
 
-    @Bug("https://github.com/google/ksp/issues/3357", BugState.OPEN)
+    @Bug("https://github.com/google/ksp/issues/3357", BugState.FIXED)
     @TestMetadata("asTypeEmptyListInnerClass.kt")
     @Test
     fun testAsTypeEmptyListInnerClass() {
-        runFailingKSPTest("asTypeEmptyListInnerClass.kt")
+        runKSPTest("asTypeEmptyListInnerClass.kt")
     }
 
     @TestMetadata("interfaceWithDefault.kt")
