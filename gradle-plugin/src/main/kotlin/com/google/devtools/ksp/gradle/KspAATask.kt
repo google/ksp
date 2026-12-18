@@ -100,6 +100,10 @@ abstract class KspAATask @Inject constructor(
     @get:Classpath
     abstract val kspClasspath: ConfigurableFileCollection
 
+    /** The KSP API and kotlin-stdlib jars of [kspClasspath]; already tracked there, hence [Internal]. */
+    @get:Internal
+    abstract val kspApiClasspath: ConfigurableFileCollection
+
     @get:Nested
     abstract val kspConfig: KspGradleConfig
 
@@ -187,6 +191,7 @@ abstract class KspAATask @Inject constructor(
         workerQueue.submit(KspAAWorkerAction::class.java) {
             it.config.set(kspConfig)
             it.kspClasspath.from(kspClasspath)
+            it.kspApiClasspath.from(kspApiClasspath)
             it.modifiedSources = modifiedSources
             it.removedSources = removedSources
             it.changedClasses = changedClasses
@@ -223,11 +228,18 @@ abstract class KspAATask @Inject constructor(
             ).apply {
                 isTransitive = false
             }
+            val kspApiDepCfg = project.configurations.detachedConfiguration(
+                project.dependencies.create("${KspGradleSubplugin.KSP_GROUP_ID}:symbol-processing-api:$KSP_VERSION"),
+                project.dependencies.create("org.jetbrains.kotlin:kotlin-stdlib:${project.getKotlinPluginVersion()}"),
+            ).apply {
+                isTransitive = false
+            }
             val incomingProcessors = processorClasspath.incoming.artifactView { }.files
             val kspTaskProvider = project.tasks.register(kspTaskName, KspAATask::class.java) { kspAATask ->
                 kspAATask.usesService(isolatedClassLoaderCacheBuildServiceProvider)
                 kspAATask.isolatedClassLoaderCacheBuildService.set(isolatedClassLoaderCacheBuildServiceProvider)
                 kspAATask.kspClasspath.from(kspAADepCfg.incoming.artifactView { }.files)
+                kspAATask.kspApiClasspath.from(kspApiDepCfg.incoming.artifactView { }.files)
                 kspAATask.kspConfig.let { cfg ->
                     cfg.processorClasspath.from(incomingProcessors)
                     val kotlinOutputDir = KspGradleSubplugin.getKspKotlinOutputDir(project, sourceSetName, target)
@@ -511,6 +523,13 @@ abstract class KspAATask @Inject constructor(
                             .map { it.toBoolean() }
                             .orElse(true)
                     )
+                    // Opt-in: load processors next to KSP instead of under it.
+                    cfg.isolateProcessors.value(
+                        project.providers
+                            .gradleProperty("ksp.classloader.isolateProcessors")
+                            .map { it.toBoolean() }
+                            .orElse(false)
+                    )
                     // TODO: pass targets of common
                 }
             }
@@ -763,11 +782,21 @@ abstract class KspGradleConfig @Inject constructor() {
      */
     @get:Internal
     abstract val cacheProcessorClassloader: Property<Boolean>
+
+    /**
+     * Whether processors are loaded in a sibling of KSP's classloader that shares only the KSP API
+     * and kotlin-stdlib with it, rather than in a child of KSP's classloader.
+     *
+     * Like [cacheProcessorClassloader], it only changes how classes are loaded, hence [Internal].
+     */
+    @get:Internal
+    abstract val isolateProcessors: Property<Boolean>
 }
 
 interface KspAAWorkParameter : WorkParameters {
     val config: Property<KspGradleConfig>
     val kspClasspath: ConfigurableFileCollection
+    val kspApiClasspath: ConfigurableFileCollection
     var modifiedSources: List<File>
     var removedSources: List<File>
     var changedClasses: List<String>
@@ -776,17 +805,21 @@ interface KspAAWorkParameter : WorkParameters {
 val doNotGC = mutableSetOf<Any>()
 
 abstract class KspAAWorkerAction : WorkAction<KspAAWorkParameter> {
+    private data class KspClassLoaders(
+        /** Loader that runs KSP (`KSPLoader` and the Analysis API), isolated from Gradle's classpath. */
+        val kspClassLoader: URLClassLoader,
+        /** Parent of the processor classloader: the shared API+stdlib loader when isolated, else [kspClassLoader]. */
+        val processorParentClassLoader: ClassLoader,
+    )
+
     override fun execute() {
         val gradleCfg = parameters.config.get()
         val kspClasspath = parameters.kspClasspath
-        val isolatedClassLoaderCache = IsolatedClassLoaderCache.cache
-        val key = kspClasspath.files.map { it.toURI().toURL() }.joinToString { it.path }
-        val isolatedClassLoader = isolatedClassLoaderCache.computeIfAbsent(key) {
-            URLClassLoader(
-                kspClasspath.files.map { it.toURI().toURL() }.toTypedArray(),
-                ClassLoader.getPlatformClassLoader()
-            )
-        }
+        val (kspClassLoader, processorParentClassLoader) = setupClassLoaders(
+            kspClasspath = kspClasspath,
+            kspApiClasspath = parameters.kspApiClasspath,
+            isolateProcessors = gradleCfg.isolateProcessors.get(),
+        )
 
         val kspGradleLogger = KspGradleLogger(gradleCfg.logLevel.get().ordinal)
         val cacheProcessorLoader = gradleCfg.cacheProcessorClassloader.get()
@@ -800,10 +833,14 @@ abstract class KspAAWorkerAction : WorkAction<KspAAWorkParameter> {
             gradleCfg.outputBaseDir.get().asFile.deleteRecursively()
 
             val classloader =
-                getProcessorClassLoader(gradleCfg, isolatedClassLoader, kspClasspath, cacheProcessorLoader)
+                getProcessorClassLoader(gradleCfg, processorParentClassLoader, kspClasspath, cacheProcessorLoader)
             processorClassloader = classloader
             if (gradleCfg.profilingMode.get()) {
+                // Pin both the processor loader (whose parent chain reaches sharedClassLoader or kspClassLoader)
+                // and kspClassLoader (a sibling of classloader when isolateProcessors is true) so profilers can
+                // inspect loaded classes after execution.
                 doNotGC.add(classloader)
+                doNotGC.add(kspClassLoader)
             } else if (!cacheProcessorLoader) {
                 doNotGC.clear()
             }
@@ -896,7 +933,7 @@ abstract class KspAAWorkerAction : WorkAction<KspAAWorkParameter> {
         objectOutputStream.writeObject(kspConfig)
 
         val exitCode = try {
-            val kspLoaderClass = isolatedClassLoader.loadClass("com.google.devtools.ksp.impl.KSPLoader")
+            val kspLoaderClass = kspClassLoader.loadClass("com.google.devtools.ksp.impl.KSPLoader")
             val runMethod = kspLoaderClass.getMethod(
                 "loadAndRunKSP",
                 ByteArray::class.java,
@@ -938,15 +975,57 @@ abstract class KspAAWorkerAction : WorkAction<KspAAWorkParameter> {
     }
 
     /**
-     * Creates a classloader over the processor classpath, delegating to [isolatedClassLoader] so
-     * that processors resolve KSP's own API classes from the shared, already-cached parent.
+     * Builds (or reuses from [IsolatedClassLoaderCache]) the classloaders that isolate KSP from Gradle's
+     * classpath (`platform` as root).
+     *
+     * - When [isolateProcessors] is `false`: one loader over [kspClasspath] runs KSP and is also the
+     *   parent of processor classloaders (`platform -> kspClassLoader -> processor`).
+     * - When [isolateProcessors] is `true`: KSP and processors are siblings under a shared API+stdlib
+     *   loader (`platform -> shared -> {kspClassLoader, processor}`), so API/stdlib types are loaded once
+     *   while processors cannot see KSP's implementation libraries.
+     */
+    private fun setupClassLoaders(
+        kspClasspath: FileCollection,
+        kspApiClasspath: FileCollection,
+        isolateProcessors: Boolean,
+    ): KspClassLoaders {
+        if (isolateProcessors) {
+            val kspApiFiles = kspApiClasspath.files
+            val sharedClassLoader = IsolatedClassLoaderCache.sharedCache.computeIfAbsent(kspApiFiles.map { it.path }) {
+                URLClassLoader(
+                    kspApiFiles.map { it.toURI().toURL() }.toTypedArray(),
+                    ClassLoader.getPlatformClassLoader()
+                )
+            }
+            val kspImplFiles = kspClasspath.files - kspApiFiles
+            // Keyed by both classpaths, so a cached loader always has the same parent.
+            val kspImplKey = kspApiFiles.map { it.path } to kspImplFiles.map { it.path }
+            val kspClassLoader = IsolatedClassLoaderCache.kspImplCache.computeIfAbsent(kspImplKey) {
+                URLClassLoader(kspImplFiles.map { it.toURI().toURL() }.toTypedArray(), sharedClassLoader)
+            }
+            return KspClassLoaders(kspClassLoader, processorParentClassLoader = sharedClassLoader)
+        }
+        val key = kspClasspath.files.map { it.toURI().toURL() }.joinToString { it.path }
+        val kspClassLoader = IsolatedClassLoaderCache.cache.computeIfAbsent(key) {
+            URLClassLoader(
+                kspClasspath.files.map { it.toURI().toURL() }.toTypedArray(),
+                ClassLoader.getPlatformClassLoader()
+            )
+        }
+        return KspClassLoaders(kspClassLoader, processorParentClassLoader = kspClassLoader)
+    }
+
+    /**
+     * Creates a classloader over the processor classpath, delegating to [parentClassLoader] so
+     * that processors resolve KSP's own API classes from the shared, already-cached parent. That
+     * parent is KSP's loader, or with [KspGradleConfig.isolateProcessors], the API loader it shares.
      */
     private fun createProcessorClassLoader(
         gradleCfg: KspGradleConfig,
-        isolatedClassLoader: ClassLoader,
+        parentClassLoader: ClassLoader,
     ): URLClassLoader = URLClassLoader(
         gradleCfg.processorClasspath.files.map { it.toURI().toURL() }.toTypedArray(),
-        isolatedClassLoader
+        parentClassLoader
     )
 
     /**
@@ -957,19 +1036,20 @@ abstract class KspAAWorkerAction : WorkAction<KspAAWorkParameter> {
      */
     private fun getProcessorClassLoader(
         gradleCfg: KspGradleConfig,
-        isolatedClassLoader: ClassLoader,
+        parentClassLoader: ClassLoader,
         kspClasspath: ConfigurableFileCollection,
         cacheProcessorLoader: Boolean,
     ): URLClassLoader {
         if (!cacheProcessorLoader) {
-            return createProcessorClassLoader(gradleCfg, isolatedClassLoader)
+            return createProcessorClassLoader(gradleCfg, parentClassLoader)
         }
         val processorKey = ProcessorClassLoaderKey(
             kspClasspath = kspClasspath.files.map { it.path },
             processorClasspath = gradleCfg.processorClasspath.files.map { it.path },
+            isolateProcessors = gradleCfg.isolateProcessors.get(),
         )
         return IsolatedClassLoaderCache.processorCache.computeIfAbsent(processorKey) {
-            createProcessorClassLoader(gradleCfg, isolatedClassLoader)
+            createProcessorClassLoader(gradleCfg, parentClassLoader)
         }
     }
 
