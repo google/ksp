@@ -608,6 +608,13 @@ abstract class KSPUnitTestSuite(
         runKSPTest("isMutable.kt")
     }
 
+    @Bug("https://github.com/google/ksp/issues/3368", BugState.OPEN)
+    @TestMetadata("javaAnnotationValueShorthand.kt")
+    @Test
+    fun testJavaAnnotationValueShorthand() {
+        runFailingKSPTest("javaAnnotationValueShorthand.kt")
+    }
+
     @Bug("https://github.com/google/ksp/issues/3191", BugState.FIXED)
     @TestMetadata("javaBackingFieldUsedInKotlin.kt")
     @Test
