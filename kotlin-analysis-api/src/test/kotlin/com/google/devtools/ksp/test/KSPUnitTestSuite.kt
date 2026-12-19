@@ -432,6 +432,13 @@ abstract class KSPUnitTestSuite(
         runKSPTest("equivalentJavaWildcards.kt")
     }
 
+    @Bug("https://github.com/google/ksp/issues/3365", BugState.OPEN)
+    @TestMetadata("enumEntryPackageName.kt")
+    @Test
+    fun testEnumEntryPackageName() {
+        runThrowingKSPTest("enumEntryPackageName.kt", NullPointerException::class)
+    }
+
     @TestMetadata("enumModifiers.kt")
     @Test
     @Bug("https://github.com/google/ksp/issues/2271", BugState.OPEN)
