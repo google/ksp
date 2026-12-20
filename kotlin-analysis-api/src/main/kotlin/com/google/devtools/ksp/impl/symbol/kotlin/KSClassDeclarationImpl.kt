@@ -34,9 +34,7 @@ import com.intellij.psi.PsiClass
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.symbols.*
 import org.jetbrains.kotlin.analysis.api.types.KaType
-import org.jetbrains.kotlin.analysis.api.types.KaTypeProjection
 import org.jetbrains.kotlin.analysis.api.types.abbreviationOrSelf
-import org.jetbrains.kotlin.types.Variance
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.psi.KtClassOrObject
 
@@ -135,7 +133,6 @@ class KSClassDeclarationImpl private constructor(internal val ktClassOrObjectSym
         return ktClassOrObjectSymbol.getAllProperties()
     }
 
-    @OptIn(KaExperimentalApi::class)
     override fun asType(typeArguments: List<KSTypeArgument>): KSType {
         errorTypeOnInconsistentArguments(
             arguments = typeArguments,
@@ -153,7 +150,7 @@ class KSClassDeclarationImpl private constructor(internal val ktClassOrObjectSym
                     current.typeParameters
                         .map { buildTypeParameterType((it as KSTypeParameterImpl).ktTypeParameterSymbol) }
                         .forEach { typeParameterTypes.add(it) } // append to maintain innermost-first order
-                    current = if (Modifier.INNER in current.modifiers) {
+                    current = if ((current.ktClassOrObjectSymbol as? KaNamedClassSymbol)?.isInner == true) {
                         current.parent as? KSClassDeclarationImpl
                     } else {
                         null
@@ -161,7 +158,7 @@ class KSClassDeclarationImpl private constructor(internal val ktClassOrObjectSym
                 }
                 buildClassType(ktClassOrObjectSymbol) {
                     typeParameterTypes.forEach { type ->
-                        argument(typeCreator.typeProjection(Variance.INVARIANT, type))
+                        argument(type)
                     }
                 }
             } else {
@@ -182,7 +179,7 @@ class KSClassDeclarationImpl private constructor(internal val ktClassOrObjectSym
                         current.ktClassOrObjectSymbol.typeParameters.forEach { _ ->
                             argument(typeCreator.starTypeProjection())
                         }
-                        current = if (Modifier.INNER in current.modifiers) {
+                        current = if ((current.ktClassOrObjectSymbol as? KaNamedClassSymbol)?.isInner == true) {
                             current.parent
                         } else {
                             null

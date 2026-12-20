@@ -32,6 +32,11 @@ class AsTypeEmptyListInnerClassProcessor(override val apiFeatures: ApiFeatures) 
         testAsTypeEmptyList(resolver.getClassDeclarationByName("C1.C2.C3")!!, "C1.C2.C3")
         testAsTypeEmptyList(resolver.getClassDeclarationByName("C1.C4")!!, "C1.C4")
         testAsTypeEmptyList(resolver.getClassDeclarationByName("C1.C4.C5")!!, "C1.C4.C5")
+        testAsTypeEmptyList(resolver.getClassDeclarationByName("J1")!!, "J1")
+        testAsTypeEmptyList(resolver.getClassDeclarationByName("J1.J2")!!, "J1.J2")
+        testAsTypeEmptyList(resolver.getClassDeclarationByName("J1.J2.J3")!!, "J1.J2.J3")
+        testAsTypeEmptyList(resolver.getClassDeclarationByName("J1.J4")!!, "J1.J4")
+        testAsTypeEmptyList(resolver.getClassDeclarationByName("J1.J4.J5")!!, "J1.J4.J5")
         return emptyList()
     }
 

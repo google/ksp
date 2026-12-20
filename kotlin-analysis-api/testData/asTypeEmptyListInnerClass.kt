@@ -33,8 +33,23 @@
 // C1.C4.C5.asType(emptyList()): C1.C4.C5<INVARIANT T5, INVARIANT T4>
 // C1.C4.C5 round-trip isError: false
 // C1.C4.C5 starProjection argument count: 2
+// J1.asType(emptyList()): J1<INVARIANT T1>
+// J1 round-trip isError: false
+// J1 starProjection argument count: 1
+// J1.J2.asType(emptyList()): J1.J2<INVARIANT T2, INVARIANT T1>
+// J1.J2 round-trip isError: false
+// J1.J2 starProjection argument count: 2
+// J1.J2.J3.asType(emptyList()): J1.J2.J3<INVARIANT T3, INVARIANT T2, INVARIANT T1>
+// J1.J2.J3 round-trip isError: false
+// J1.J2.J3 starProjection argument count: 3
+// J1.J4.asType(emptyList()): J1.J4<INVARIANT T4>
+// J1.J4 round-trip isError: false
+// J1.J4 starProjection argument count: 1
+// J1.J4.J5.asType(emptyList()): J1.J4.J5<INVARIANT T5, INVARIANT T4>
+// J1.J4.J5 round-trip isError: false
+// J1.J4.J5 starProjection argument count: 2
 // END
-
+// FILE: C1.kt
 class C1<T1> {
     inner class C2<T2> {
         inner class C3<T3>
@@ -42,5 +57,16 @@ class C1<T1> {
 
     class C4<T4> {
         inner class C5<T5>
+    }
+}
+
+// FILE: J1.java
+class J1<T1> {
+    class J2<T2> {
+        class J3<T3> {}
+    }
+
+    static class J4<T4> {
+        class J5<T5> {}
     }
 }
