@@ -197,6 +197,69 @@ class IncrementalEarlyExitTest {
     }
 
     @Test
+    fun `dropped aggregating output and its round-2 child are pruned and not restored`() {
+        val aGen2 = gen("p1/AGen2.kt")
+        val aGen2Backup = File(caches, "backups/kotlin/p1/AGen2.kt")
+        // Build 1: aggregating AGen.kt generates AGen2.kt in round 2; both are backed up.
+        build(mapOf(File(base, ANY_CHANGES) to setOf(aGen), aGen to setOf(aGen2)))
+
+        // Build 2: A.kt changes and nothing is generated, so both outputs are dropped and their backups deleted.
+        build(sourceToOutputs = emptyMap(), modified = listOf(a))
+        assertFalse(aGenBackup.exists())
+        assertFalse(aGen2Backup.exists())
+        assertFalse(canExitEarly(), "next run must process once to purge removedOutputsKey")
+
+        // Build 3: the next run processes once to purge the removed outputs; after that, an unrelated change exits
+        // early without restoring them.
+        build(sourceToOutputs = emptyMap())
+        out.deleteRecursively()
+        assertTrue(canExitEarly(changed = listOf("p1.Unrelated")))
+        assertFalse(aGen.exists())
+        assertFalse(aGen2.exists())
+    }
+
+    @Test
+    fun `dropping an output also associated with a clean NoSourceFile prunes it cleanly`() {
+        val noSource = File(NoSourceFile(base, "p1.L4").filePath)
+        // Build 1: AGen.kt is generated from A.kt and from the library class p1.L4.
+        build(mapOf(a to setOf(aGen), noSource to setOf(aGen)))
+
+        // Build 2: A.kt changes and AGen.kt isn't generated, so it's dropped, also from the clean p1.L4, and its
+        // backup deleted.
+        build(sourceToOutputs = emptyMap(), modified = listOf(a))
+        assertFalse(aGenBackup.exists())
+
+        // Build 3: processes once to purge the removed output; after that, an unrelated change exits early without
+        // restoring it.
+        build(sourceToOutputs = emptyMap())
+        out.deleteRecursively()
+        assertTrue(canExitEarly(changed = listOf("p1.Unrelated")))
+        assertFalse(aGen.exists())
+    }
+
+    @Test
+    fun `dropping an output associated with a changed NoSourceFile does not restore it`() {
+        val noSource = File(NoSourceFile(base, "p1.L4").filePath)
+        // Build 1: AGen.kt is generated only from the library class p1.L4.
+        build(mapOf(noSource to setOf(aGen)))
+
+        // Build 2: the outputs are cleaned, as the Gradle plugin does before processing. p1.L4 changes and AGen.kt
+        // isn't generated, so it's dropped instead of restored, and its backup deleted.
+        out.deleteRecursively()
+        build(sourceToOutputs = emptyMap(), changed = listOf("p1.L4"))
+        assertFalse(aGen.exists())
+        assertFalse(aGenBackup.exists())
+        assertFalse(canExitEarly(), "next run must process once to purge removedOutputsKey")
+
+        // Build 3: processes once to purge the removed output; after that, an unrelated change exits early without
+        // restoring it.
+        build(sourceToOutputs = emptyMap())
+        out.deleteRecursively()
+        assertTrue(canExitEarly(changed = listOf("p1.Unrelated")))
+        assertFalse(aGen.exists())
+    }
+
+    @Test
     fun `an output that cannot be restored leads to a full rebuild, not the same failure every run`() {
         build(mapOf(a to setOf(aGen)))
         File(caches, "backups").deleteRecursively()
@@ -359,11 +422,12 @@ class IncrementalEarlyExitTest {
         sourceToOutputs: Map<File, Set<File>>,
         outputs: Set<File> = sourceToOutputs.values.flatten().toSet(),
         modified: List<File> = emptyList(),
+        changed: List<String> = emptyList(),
         sources: List<File> = listOf(a),
         recordLookups: (DualLookupTracker) -> Unit = {},
     ) {
         val tracker = DualLookupTracker()
-        context(modified = modified, tracker = tracker).run {
+        context(modified = modified, changed = changed, tracker = tracker).run {
             val dirty = calcDirtyFiles(sources.map(::FakeKSFile))
             recordLookups(tracker)
             val relative = sourceToOutputs.entries.associate { (src, outs) ->
