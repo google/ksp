@@ -26,6 +26,7 @@ val packedJars by configurations.creating
 dependencies {
     packedJars(project(":kotlin-analysis-api", "shadow")) { isTransitive = false }
     packedJars(libs.kotlinx.coroutines.coreJvm) { isTransitive = false }
+    packedJars(libs.aa.annotations) { isTransitive = false }
 }
 
 tasks.withType(Jar::class.java).configureEach {

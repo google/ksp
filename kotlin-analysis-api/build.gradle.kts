@@ -24,6 +24,7 @@ val libsForTestingCommon: Configuration by configurations.creating
 val aaKotlinBaseVersion = libs.versions.aa.kotlin.base.get()
 val aaIntellijVersion = libs.versions.aa.intellij.get()
 val aaCoroutinesVersion = libs.versions.aa.coroutines.get()
+val aaAnnotationsVersion = libs.versions.aa.annotations.get()
 
 plugins {
     kotlin("jvm")
@@ -212,6 +213,7 @@ dependencies {
     depJarsForCheck("org.jetbrains.kotlin:kotlin-stdlib:$kotlinStdlibFloor")
     depJarsForCheck("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:$aaCoroutinesVersion")
     depJarsForCheck("org.jetbrains.kotlinx:kotlinx-coroutines-core:$aaCoroutinesVersion")
+    depJarsForCheck(libs.aa.annotations)
     depJarsForCheck(project(":api"))
     depJarsForCheck(project(":common-deps"))
 
@@ -245,10 +247,12 @@ tasks.withType<ShadowJar>().configureEach {
     inputs.property("packagesToExclude", packagesToExclude)
     dependencies {
         exclude(project(":api"))
+        exclude(dependency("org.jetbrains:annotations"))
     }
     packagesToExclude.map { "$it**" }.forEach(::exclude)
     exclude("kotlin/**")
     exclude("kotlinx/coroutines/**")
+    exclude("org/jetbrains/annotations/**")
     archiveClassifier.set("")
     mergeServiceFiles()
 }
@@ -400,6 +404,7 @@ publishing {
                             "kotlinx-coroutines-core-jvm",
                             aaCoroutinesVersion,
                         )
+                        addDependency("org.jetbrains", "annotations", aaAnnotationsVersion)
                         addDependency(
                             "com.google.devtools.ksp",
                             "symbol-processing-api",
