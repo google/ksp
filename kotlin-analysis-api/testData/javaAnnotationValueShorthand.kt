@@ -16,13 +16,65 @@
  */
 
 // TEST PROCESSOR: VarArgAnnotationApplicationProcessor
-// PROCESSOR INPUT: JavaAnnotated
+// PROCESSOR INPUT: lib.LibJavaAnnotated, JavaAnnotated
 // EXPECTED:
+// lib.LibJavaAnnotated: @Anno[value:lib, other:default]
+// lib.LibJavaAnnotated: @JavaAnno[value:libJava, other:default]
+// lib.LibJavaAnnotated: @Outer[value:@Anno[value:libNested, other:default], tag:outerDefault]
 // JavaAnnotated: @Anno[value:x, other:default]
+// JavaAnnotated: @JavaAnno[value:y, other:default]
+// JavaAnnotated: @Outer[value:@Anno[value:nested, other:default], tag:outerDefault]
+// JavaAnnotated: @SourceAnno[value:src, other:default]
+// JavaAnnotated: @SourceJavaAnno[value:srcJava, other:default]
+// JavaAnnotated: @SourceOuter[value:@SourceAnno[value:srcNested, other:default], tag:outerDefault]
 // END
-// FILE: Anno.kt
+// MODULE: lib
+// FILE: lib/Anno.kt
+package lib
+
 annotation class Anno(val other: String = "default", val value: String)
+annotation class Outer(val tag: String = "outerDefault", val value: Anno)
+
+// FILE: lib/JavaAnno.java
+package lib;
+
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+
+@Retention(RetentionPolicy.RUNTIME)
+public @interface JavaAnno {
+    String other() default "default";
+    String value();
+}
+
+// FILE: lib/LibJavaAnnotated.java
+package lib;
+
+@Anno("lib")
+@JavaAnno("libJava")
+@Outer(@Anno("libNested"))
+public class LibJavaAnnotated {}
+
+// MODULE: main(lib)
+// FILE: SourceAnno.kt
+annotation class SourceAnno(val other: String = "default", val value: String)
+annotation class SourceOuter(val tag: String = "outerDefault", val value: SourceAnno)
+
+// FILE: SourceJavaAnno.java
+public @interface SourceJavaAnno {
+    String other() default "default";
+    String value();
+}
 
 // FILE: JavaAnnotated.java
+import lib.Anno;
+import lib.JavaAnno;
+import lib.Outer;
+
 @Anno("x")
+@JavaAnno("y")
+@Outer(@Anno("nested"))
+@SourceAnno("src")
+@SourceJavaAnno("srcJava")
+@SourceOuter(@SourceAnno("srcNested"))
 class JavaAnnotated {}
