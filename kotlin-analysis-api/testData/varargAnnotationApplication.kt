@@ -333,7 +333,7 @@ package com.example;
 
 import annotations.JavaApplyToNull;
 
-@JavaApplyToNull(null)
+@JavaApplyToNull(values = null)
 class MyJavaClass {
 }
 

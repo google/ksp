@@ -146,8 +146,8 @@ public @interface JavaAnnotation2 {
 
 // FILE: JavaAnnotated.java
 
-@KotlinAnnotation(ConstKt.DebugKt)
-@JavaAnnotation("debugJava2")
+@KotlinAnnotation(a = ConstKt.DebugKt)
+@JavaAnnotation(debug = "debugJava2")
 @JavaAnnotation2(y="y-java", x="x-java")
 @KotlinAnnotation2(y="y-java", x="x-java")
 public class JavaAnnotated {

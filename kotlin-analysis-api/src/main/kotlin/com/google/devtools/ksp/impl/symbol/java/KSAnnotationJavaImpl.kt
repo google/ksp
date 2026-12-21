@@ -10,7 +10,6 @@ import com.google.devtools.ksp.impl.symbol.kotlin.KSAnnotationOps.findDefaultArg
 import com.google.devtools.ksp.impl.symbol.kotlin.KSClassDeclarationEnumEntryImpl
 import com.google.devtools.ksp.impl.symbol.kotlin.KSErrorType
 import com.google.devtools.ksp.impl.symbol.kotlin.analyze
-import com.google.devtools.ksp.impl.symbol.kotlin.classifierSymbol
 import com.google.devtools.ksp.impl.symbol.kotlin.findParentDeclaration
 import com.google.devtools.ksp.impl.symbol.kotlin.resolved.KSTypeReferenceResolvedImpl
 import com.google.devtools.ksp.impl.symbol.kotlin.toKaType
@@ -40,7 +39,6 @@ import com.intellij.psi.PsiPrimitiveType
 import com.intellij.psi.PsiReference
 import com.intellij.psi.PsiType
 import com.intellij.psi.impl.compiled.ClsFileImpl
-import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.name.ClassId
 
@@ -82,22 +80,18 @@ class KSAnnotationJavaImpl private constructor(
     }
 
     override val arguments: List<KSValueArgument> by lazy {
-        analyze {
-            val annotationConstructor =
-                (type.classifierSymbol() as? KaClassSymbol)?.memberScope?.constructors?.singleOrNull()
-            val presentOrigin = if (psi.containingFile is ClsFileImpl) Origin.JAVA_LIB else Origin.JAVA
-            val presentArgs = psi.parameterList.attributes.mapIndexed { index, it ->
-                val name = it.name ?: annotationConstructor?.valueParameters?.getOrNull(index)?.name?.asString()
-                KSValueArgumentLiteImpl(
-                    name?.let { KSNameImpl.getCached(it) },
-                    calcValue(it.value, this@KSAnnotationJavaImpl),
-                    this@KSAnnotationJavaImpl,
-                    presentOrigin,
-                    it.toLocation()
-                )
-            }
-            presentArgs + findAbsentDefaultArguments(this@KSAnnotationJavaImpl, presentArgs)
+        val presentOrigin = if (psi.containingFile is ClsFileImpl) Origin.JAVA_LIB else Origin.JAVA
+        val presentArgs = psi.parameterList.attributes.map {
+            val name = it.name ?: PsiAnnotation.DEFAULT_REFERENCED_METHOD_NAME
+            KSValueArgumentLiteImpl(
+                KSNameImpl.getCached(name),
+                calcValue(it.value, this@KSAnnotationJavaImpl),
+                this@KSAnnotationJavaImpl,
+                presentOrigin,
+                it.toLocation()
+            )
         }
+        presentArgs + findAbsentDefaultArguments(this@KSAnnotationJavaImpl, presentArgs)
     }
 
     override val defaultArguments: List<KSValueArgument> by lazy {
