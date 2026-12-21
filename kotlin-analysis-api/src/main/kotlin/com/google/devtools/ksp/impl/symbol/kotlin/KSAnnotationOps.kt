@@ -25,6 +25,7 @@ import com.google.devtools.ksp.symbol.KSAnnotation
 import com.google.devtools.ksp.symbol.KSValueArgument
 import com.google.devtools.ksp.symbol.Origin
 import com.intellij.psi.PsiAnnotationMethod
+import com.intellij.psi.PsiArrayType
 import com.intellij.psi.PsiClass
 import com.intellij.psi.impl.compiled.ClsClassImpl
 import org.jetbrains.kotlin.analysis.api.KaImplementationDetail
@@ -123,7 +124,7 @@ internal object KSAnnotationOps {
                             annoMethod.defaultValue?.let { value ->
                                 KSValueArgumentLiteImpl(
                                     KSNameImpl.getCached(annoMethod.name),
-                                    calcValue(value, ksAnnotation),
+                                    calcValue(value, ksAnnotation, isArray = annoMethod.returnType is PsiArrayType),
                                     ksAnnotation,
                                     Origin.SYNTHETIC,
                                     value.toLocation()

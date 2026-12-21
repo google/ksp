@@ -14,6 +14,7 @@ import com.google.devtools.ksp.impl.symbol.kotlin.classifierSymbol
 import com.google.devtools.ksp.impl.symbol.kotlin.findParentDeclaration
 import com.google.devtools.ksp.impl.symbol.kotlin.resolved.KSTypeReferenceResolvedImpl
 import com.google.devtools.ksp.impl.symbol.kotlin.toKaType
+import com.google.devtools.ksp.impl.symbol.kotlin.toKtClassSymbol
 import com.google.devtools.ksp.impl.symbol.kotlin.toLocation
 import com.google.devtools.ksp.symbol.AnnotationUseSiteTarget
 import com.google.devtools.ksp.symbol.ClassKind
@@ -82,22 +83,29 @@ class KSAnnotationJavaImpl private constructor(
     }
 
     override val arguments: List<KSValueArgument> by lazy {
-        analyze {
-            val annotationConstructor =
-                (type.classifierSymbol() as? KaClassSymbol)?.memberScope?.constructors?.singleOrNull()
-            val presentOrigin = if (psi.containingFile is ClsFileImpl) Origin.JAVA_LIB else Origin.JAVA
-            val presentArgs = psi.parameterList.attributes.mapIndexed { index, it ->
-                val name = it.name ?: annotationConstructor?.valueParameters?.getOrNull(index)?.name?.asString()
-                KSValueArgumentLiteImpl(
-                    name?.let { KSNameImpl.getCached(it) },
-                    calcValue(it.value, this@KSAnnotationJavaImpl),
-                    this@KSAnnotationJavaImpl,
-                    presentOrigin,
-                    it.toLocation()
-                )
+        val presentOrigin = if (psi.containingFile is ClsFileImpl) Origin.JAVA_LIB else Origin.JAVA
+        val arrayParamNames: Set<String> by lazy {
+            analyze {
+                val ctor = classId.toKtClassSymbol()?.memberScope?.constructors?.singleOrNull()
+                    ?: return@analyze emptySet()
+                ctor.valueParameters
+                    .filter { it.isVararg || it.returnType.fullyExpandedType.isArrayOrPrimitiveArray }
+                    .mapTo(mutableSetOf()) { it.name.asString() }
             }
-            presentArgs + findAbsentDefaultArguments(this@KSAnnotationJavaImpl, presentArgs)
         }
+        val presentArgs = psi.parameterList.attributes.map {
+            val name = it.name ?: PsiAnnotation.DEFAULT_REFERENCED_METHOD_NAME
+            val isArray =
+                it.value != null && it.value !is PsiArrayInitializerMemberValue && name in arrayParamNames
+            KSValueArgumentLiteImpl(
+                KSNameImpl.getCached(name),
+                calcValue(it.value, this@KSAnnotationJavaImpl, isArray),
+                this@KSAnnotationJavaImpl,
+                presentOrigin,
+                it.toLocation()
+            )
+        }
+        presentArgs + findAbsentDefaultArguments(this@KSAnnotationJavaImpl, presentArgs)
     }
 
     override val defaultArguments: List<KSValueArgument> by lazy {
@@ -130,12 +138,17 @@ class KSAnnotationJavaImpl private constructor(
     }
 }
 
-fun calcValue(value: PsiAnnotationMemberValue?, parent: KSNode?): Any? {
+fun calcValue(value: PsiAnnotationMemberValue?, parent: KSNode?, isArray: Boolean = false): Any? {
     if (value is PsiArrayInitializerMemberValue) {
         return value.initializers.map {
             calcValue(it, parent)
         }
     }
+    val evaluated = calcScalarValue(value, parent)
+    return if (isArray && evaluated != null) listOf(evaluated) else evaluated
+}
+
+private fun calcScalarValue(value: PsiAnnotationMemberValue?, parent: KSNode?): Any? {
     if (value is PsiAnnotation) {
         value.qualifiedName?.let { fqn ->
             parent?.findParentDeclaration()?.let { decl ->

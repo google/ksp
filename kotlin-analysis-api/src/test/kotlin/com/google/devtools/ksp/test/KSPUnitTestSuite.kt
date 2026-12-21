@@ -608,6 +608,13 @@ abstract class KSPUnitTestSuite(
         runKSPTest("isMutable.kt")
     }
 
+    @Bug("https://github.com/google/ksp/issues/3369", BugState.FIXED)
+    @TestMetadata("javaAnnotationSingleArrayElement.kt")
+    @Test
+    fun testJavaAnnotationSingleArrayElement() {
+        runKSPTest("javaAnnotationSingleArrayElement.kt")
+    }
+
     @Bug("https://github.com/google/ksp/issues/3191", BugState.FIXED)
     @TestMetadata("javaBackingFieldUsedInKotlin.kt")
     @Test
