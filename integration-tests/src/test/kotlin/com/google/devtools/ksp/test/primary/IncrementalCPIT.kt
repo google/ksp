@@ -446,6 +446,47 @@ class IncrementalCPIT(experimentalPsiResolution: Boolean) {
     }
 
     @Test
+    fun testJavaAnnotationConstantReferenceChange() {
+        val gradleRunner = GradleRunner.create().withProjectDir(project.root)
+
+        val topConst = File(project.root, "l1/src/main/kotlin/p1/TopConst1.kt")
+        topConst.writeText("package p1\n\nconst val MyTopConst1 = \"v1\"\n")
+        File(project.root, "workload/src/main/kotlin/p1/MyAnno.kt").writeText(
+            "package p1\n\nannotation class MyAnno(val s: String)\n"
+        )
+        File(project.root, "workload/src/main/kotlin/p1/K4.kt").writeText(
+            """
+            package p1
+
+            @MyAnno(MyTopConst1)
+            open class K4
+            """.trimIndent() + "\n"
+        )
+        File(project.root, "workload/src/main/java/p1/JConst.java").apply {
+            parentFile.mkdirs()
+        }.writeText(
+            """
+            package p1;
+
+            @MyAnno(s = TopConst1Kt.MyTopConst1)
+            public class JConst {}
+            """.trimIndent() + "\n"
+        )
+
+        gradleRunner.withArguments("clean", "assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:assemble")?.outcome)
+        }
+
+        topConst.writeText("package p1\n\nconst val MyTopConst1 = \"v2\"\n")
+        gradleRunner.withArguments("assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:kspKotlin")?.outcome)
+            val dirties = result.output.lines().filter { it.startsWith("w: [ksp]") }.toSet()
+            Assert.assertTrue("w: [ksp] p1/K4.kt" in dirties)
+            Assert.assertEquals(emptyMessage + setOf("w: [ksp] p1/K4.kt", "w: [ksp] p1/JConst.java"), dirties)
+        }
+    }
+
+    @Test
     fun toggleIncrementalFlagsWithConfigurationCache() {
         toggleFlags("--configuration-cache")
     }
