@@ -167,7 +167,8 @@ interface Resolver {
      * Note that this might be different from the name declared in the Kotlin source code in two
      * cases: a) If the function receives or returns an inline class, its name will be mangled
      * according to https://kotlinlang.org/docs/reference/inline-classes.html#mangling. b) If the
-     * function is declared as internal, it will include a suffix with the module name.
+     * function is declared as internal (and not annotated with [PublishedApi]), it will include a
+     * suffix with the module name.
      *
      * NOTE: As inline classes are an experimental feature, the result of this function might change
      * based on the Kotlin version used in the project.
@@ -193,7 +194,8 @@ interface Resolver {
      * result of this function might be different from that name in two cases: a) If the property's
      * type is an inline class, the accessor's name will be mangled according to
      * https://kotlinlang.org/docs/reference/inline-classes.html#mangling. b) If the property is
-     * declared as internal, it will include a suffix with the module name.
+     * declared as internal (and not annotated with [PublishedApi]), it will include a suffix with
+     * the module name.
      *
      * NOTE: As inline classes are an experimental feature, the result of this function might change
      * based on the Kotlin version used in the project. See:

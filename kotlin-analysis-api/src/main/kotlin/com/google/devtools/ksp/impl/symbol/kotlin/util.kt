@@ -137,6 +137,7 @@ import org.jetbrains.kotlin.name.JvmStandardClassIds
 import org.jetbrains.kotlin.name.JvmStandardClassIds.JVM_SUPPRESS_WILDCARDS_ANNOTATION_FQ_NAME
 import org.jetbrains.kotlin.name.JvmStandardClassIds.JVM_WILDCARD_ANNOTATION_FQ_NAME
 import org.jetbrains.kotlin.name.NameUtils
+import org.jetbrains.kotlin.name.StandardClassIds
 import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtParameter
@@ -1233,11 +1234,21 @@ internal val KaDeclarationSymbol.internalSuffix: String
         if (visibility != KaSymbolVisibility.INTERNAL)
             return@analyze ""
 
+        // @PublishedApi internal declarations are emitted without the module suffix so public
+        // inline functions in other modules can reference them directly. For property accessors,
+        // @PublishedApi is placed on the owning property rather than on the accessor itself.
+        if (StandardClassIds.Annotations.PublishedApi in annotations)
+            return@analyze ""
+
         // Skip top level functions and properties
         when (this@internalSuffix) {
             is KaPropertyAccessorSymbol -> {
-                if (containingDeclaration?.containingDeclaration == null)
+                val property = containingDeclaration
+                if (property?.containingDeclaration == null ||
+                    (property is KaPropertySymbol && StandardClassIds.Annotations.PublishedApi in property.annotations)
+                ) {
                     return@analyze ""
+                }
             }
 
             is KaFunctionSymbol -> {
