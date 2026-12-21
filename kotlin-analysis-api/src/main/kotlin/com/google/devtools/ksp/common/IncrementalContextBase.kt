@@ -292,12 +292,23 @@ abstract class IncrementalContextBase(
 
     private fun cleanOutputs(): Set<File> = sourceToOutputsMap.values.flatten().toSet()
 
-    // Files in this module that looked up a class that changed on the classpath.
-    private fun dirtyFilesByClasspath(): Set<File> = changedClasses.flatMap { fqn ->
-        val (scope, name) = separateQualifierAndName(fqn)
-        classLookupCache[LookupSymbolWrapper(name, scope)].map { it.toRelativeFile() } +
-            symbolLookupCache[LookupSymbolWrapper(name, scope)].map { it.toRelativeFile() }
-    }.toSet()
+    protected open fun extraChangedClasspathSymbols(): Collection<LookupSymbolWrapper> = emptyList()
+
+    private val dirtyFilesByCP: Set<File> by lazy { dirtyFilesByClasspath() }
+
+    // Files in this module that looked up a class (or a top-level declaration in a changed Kotlin facade)
+    // that changed on the classpath.
+    private fun dirtyFilesByClasspath(): Set<File> = buildSet {
+        changedClasses.forEach { fqn ->
+            val (scope, name) = separateQualifierAndName(fqn)
+            val sym = LookupSymbolWrapper(name, scope)
+            classLookupCache[sym].mapTo(this) { it.toRelativeFile() }
+            symbolLookupCache[sym].mapTo(this) { it.toRelativeFile() }
+        }
+        extraChangedClasspathSymbols().forEach { sym ->
+            symbolLookupCache[sym].mapTo(this) { it.toRelativeFile() }
+        }
+    }
 
     private fun noSourceFilesOfChangedClasses(): Set<File> = changedClasses.map { fqn ->
         NoSourceFile(baseDir, fqn).filePath.toRelativeFile()
@@ -305,7 +316,7 @@ abstract class IncrementalContextBase(
 
     // The files from which calcDirtyFiles propagates dirtiness, apart from those that look up newly defined symbols.
     // Shared with canSkipProcessing so that both agree on what is dirty.
-    private fun initialDirtyFiles(dirtyFilesByCP: Set<File> = dirtyFilesByClasspath()): Set<File> = buildSet {
+    private fun initialDirtyFiles(dirtyFilesByCP: Set<File> = this.dirtyFilesByCP): Set<File> = buildSet {
         addAll(modified)
         addAll(removed)
         addAll(dirtyFilesByCP)
@@ -345,7 +356,7 @@ abstract class IncrementalContextBase(
         val dirtyFilesBySealed = sealedMap.keys
 
         // Calculate dirty files by dirty classes in CP.
-        val dirtyFilesByCP = dirtyFilesByClasspath()
+        val dirtyFilesByCP = this.dirtyFilesByCP
 
         // output files that exist in CURR~2 but not in CURR~1
         val removedOutputs = sourceToOutputsMap[removedOutputsKey] ?: emptyList()

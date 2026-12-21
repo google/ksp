@@ -413,6 +413,39 @@ class IncrementalCPIT(experimentalPsiResolution: Boolean) {
     }
 
     @Test
+    fun testShadowingTopLevelConstAddedInLibrary() {
+        val gradleRunner = GradleRunner.create().withProjectDir(project.root)
+
+        File(project.root, "l2/src/main/kotlin/p2/ShadowedConst.kt").apply {
+            parentFile.mkdirs()
+        }.writeText("package p2\n\nconst val SHADOWED_CONST = \"from_p2\"\n")
+        File(project.root, "workload/src/main/kotlin/p1/KShadow.kt").writeText(
+            """
+            package p1
+
+            import p2.*
+
+            annotation class MyAnno(val s: String)
+
+            @MyAnno(SHADOWED_CONST)
+            open class KShadow
+            """.trimIndent() + "\n"
+        )
+
+        gradleRunner.withArguments("clean", "assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:assemble")?.outcome)
+        }
+
+        File(project.root, "l1/src/main/kotlin/p1/ShadowConst.kt")
+            .writeText("package p1\n\nconst val SHADOWED_CONST = \"from_p1\"\n")
+        gradleRunner.withArguments("assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:kspKotlin")?.outcome)
+            val dirties = result.output.lines().filter { it.startsWith("w: [ksp]") }.toSet()
+            Assert.assertEquals(emptyMessage + setOf("w: [ksp] p1/KShadow.kt"), dirties)
+        }
+    }
+
+    @Test
     fun toggleIncrementalFlagsWithConfigurationCache() {
         toggleFlags("--configuration-cache")
     }

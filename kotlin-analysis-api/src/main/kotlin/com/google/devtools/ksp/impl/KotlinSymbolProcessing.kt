@@ -517,6 +517,7 @@ class KotlinSymbolProcessing(
             kspConfig.modifiedSources,
             kspConfig.removedSources,
             kspConfig.changedClasses,
+            if (kspConfig is KSPJvmConfig) kspConfig.libraries + kspConfig.friends else emptyList(),
         )
         if (incrementalContext.tryEarlyExitIfClean(::listAllSourceFiles)) {
             return ExitCode.OK
