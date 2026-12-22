@@ -794,9 +794,9 @@ abstract class KSPUnitTestSuite(
 
     @TestMetadata("markdownDocString.kt")
     @Test
-    @Bug("https://github.com/google/ksp/issues/3351", BugState.OPEN)
+    @Bug("https://github.com/google/ksp/issues/3351", BugState.FIXED)
     fun testMarkdownDocString() {
-        runFailingKSPTest("markdownDocString.kt")
+        runKSPTest("markdownDocString.kt")
     }
 
     @TestMetadata("getSymbolsWithAnnotation/metaAnnotations.kt")
