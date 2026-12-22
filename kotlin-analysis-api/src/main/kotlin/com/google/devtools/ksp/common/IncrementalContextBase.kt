@@ -18,6 +18,7 @@
 package com.google.devtools.ksp.common
 
 import com.google.devtools.ksp.IncrementalContextLoggingOptions
+import com.google.devtools.ksp.InternalKSPException
 import com.google.devtools.ksp.buildApiFeatures
 import com.google.devtools.ksp.impl.symbol.kotlin.separateQualifierAndName
 import com.google.devtools.ksp.symbol.KSClassDeclaration
@@ -26,6 +27,7 @@ import com.google.devtools.ksp.symbol.KSDeclarationContainer
 import com.google.devtools.ksp.symbol.KSFile
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSNode
+import com.google.devtools.ksp.symbol.NonExistLocation
 import com.google.devtools.ksp.visitor.KSDefaultVisitor
 import com.intellij.psi.PsiImportStatement
 import com.intellij.psi.PsiJavaFile
@@ -34,7 +36,9 @@ import com.intellij.util.containers.MultiMap
 import java.io.Closeable
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
@@ -92,6 +96,11 @@ abstract class IncrementalContextBase(
 
     private val cachesUpToDateFile = File(cachesDir, "caches.uptodate")
     private val rebuild = !cachesUpToDateFile.exists()
+
+    private val backupsDir = File(cachesDir, "backups")
+    private val cachesRootPath: Path = cachesDir.toPath().toAbsolutePath().normalize()
+    private val outputRootPath: Path = kspOutputDir.toPath().toAbsolutePath().normalize()
+    private val backupRootPath: Path = backupsDir.toPath().toAbsolutePath().normalize()
 
     private val logsDir = File(cachesDir, "logs").apply { mkdirs() }
     protected val buildTime = Date().time
@@ -246,41 +255,48 @@ abstract class IncrementalContextBase(
      * [allSourceFiles] is only used for logging and is only called when incremental logging is enabled.
      */
     fun tryEarlyExitIfClean(allSourceFiles: () -> Collection<File>): Boolean = closeFilesOnException {
-        if (!canSkipProcessing()) {
-            return@closeFilesOnException false
-        }
+        val outputToBackup = try {
+            findCleanOutputsToRestore()
+        } catch (e: InternalKSPException) {
+            cachesUpToDateFile.delete()
+            throw e
+        } ?: return@closeFilesOnException false
         if (loggingOptions.incrementalLoggingEnabled) {
             logDirtyFiles(emptyList(), allSourceFiles().map { it.toRelativeFile() }.distinct())
             logBeforeCacheFlush(emptySet(), emptyMap())
         }
-        restoreCleanOutputs()
+        restoreCleanOutputs(outputToBackup)
         closeFiles()
         true
     }
 
-    private fun canSkipProcessing(): Boolean {
-        if (!isIncremental || rebuild) return false
+    private fun findCleanOutputsToRestore(): List<Pair<File, File>>? {
+        if (!isIncremental || rebuild) return null
         // A missing key means the caches were written by an older KSP that didn't record outputs without sources
         // (Dependencies(false)). We can't prove there are none, and they'd be lost if we exited early.
-        if (unassociatedOutputsKey !in sourceToOutputsMap) return false
+        if (unassociatedOutputsKey !in sourceToOutputsMap) return null
         // Nothing to propagate from means calcDirtyFiles would return no files. Newly defined symbols can be ignored:
         // they only come from modified files.
-        if (initialDirtyFiles().isNotEmpty()) return false
+        if (initialDirtyFiles().isNotEmpty()) return null
+        val verifiedDirs = HashSet<Path>()
+        val seenOutputs = HashSet<Path>()
+        val outputToBackup = cleanOutputs().mapNotNull { output ->
+            val absPath = output.absPath(verifiedDirs)
+            if (!seenOutputs.add(absPath)) null else absPath.toFile() to bakFor(absPath, verifiedDirs)
+        }
         // If an output can't be restored (neither it nor its backup exists), let the normal path handle it. It
         // invalidates caches.uptodate before restoring, so the next run is a full rebuild instead of the same failure.
-        if (cleanOutputs().any { !it.abs().exists() && !it.bak().exists() }) return false
-        return true
+        if (outputToBackup.any { (abs, bak) -> !abs.exists() && !bak.exists() }) return null
+        return outputToBackup
     }
 
     // Like the restore step in updateOutputs, outputs are restored from their backups. Outputs with the same size and
     // timestamp as their backup are skipped: the Gradle plugin only deletes outputs when KSP processes, so on an early
     // exit they are usually still in place. If they were changed outside of KSP, Gradle reruns the task
     // non-incrementally, which invalidates the caches, so there is no early exit.
-    private fun restoreCleanOutputs() {
+    private fun restoreCleanOutputs(outputToBackup: List<Pair<File, File>>) {
         try {
-            cleanOutputs().forEach { output ->
-                val bak = output.bak()
-                val abs = output.abs()
+            outputToBackup.forEach { (abs, bak) ->
                 if (bak.exists() && !abs.matches(bak)) copyWithTimestamp(bak, abs, true)
             }
         } catch (e: Exception) {
@@ -419,8 +435,104 @@ abstract class IncrementalContextBase(
         sourceToOutputsMap.flush()
     }
 
-    private fun File.abs() = File(baseDir, path)
-    private fun File.bak() = File(File(cachesDir, "backups"), abs().toRelativeString(kspOutputDir))
+    private fun requirePathWithin(
+        rootPath: Path,
+        candidatePath: Path,
+        label: String,
+        verifiedDirs: MutableSet<Path>,
+        forbiddenDir: Path? = null,
+    ): Path {
+        val forbiddenExists = forbiddenDir != null && Files.exists(forbiddenDir)
+        if (rootPath !in verifiedDirs) {
+            if (Files.isSymbolicLink(rootPath)) {
+                throw InternalKSPException(
+                    "$label root '$rootPath' must not be a symbolic link",
+                    NonExistLocation,
+                    this::class.java,
+                )
+            }
+            if (forbiddenDir != null &&
+                (rootPath == forbiddenDir || (forbiddenExists && Files.exists(rootPath) && Files.isSameFile(rootPath, forbiddenDir)))
+            ) {
+                throw InternalKSPException(
+                    "$label root '$rootPath' must not reside in caches directory '$forbiddenDir'",
+                    NonExistLocation,
+                    this::class.java,
+                )
+            }
+            verifiedDirs.add(rootPath)
+        }
+
+        if (!candidatePath.startsWith(rootPath) || candidatePath == rootPath) {
+            throw InternalKSPException(
+                "$label path '$candidatePath' is outside '$rootPath'",
+                NonExistLocation,
+                this::class.java,
+            )
+        }
+
+        if (forbiddenDir != null && candidatePath.startsWith(forbiddenDir)) {
+            throw InternalKSPException(
+                "$label path '$candidatePath' must not reside in caches directory '$forbiddenDir'",
+                NonExistLocation,
+                this::class.java,
+            )
+        }
+
+        val relative = rootPath.relativize(candidatePath)
+        var current = rootPath
+        for (segment in relative) {
+            current = current.resolve(segment)
+            if (current !in verifiedDirs) {
+                if (Files.isSymbolicLink(current)) {
+                    throw InternalKSPException(
+                        "$label path '$candidatePath' traverses symbolic link '$current'",
+                        NonExistLocation,
+                        this::class.java,
+                    )
+                }
+                if (forbiddenExists && Files.exists(current) && Files.isSameFile(current, forbiddenDir!!)) {
+                    throw InternalKSPException(
+                        "$label path '$candidatePath' must not reside in caches directory '$forbiddenDir'",
+                        NonExistLocation,
+                        this::class.java,
+                    )
+                }
+                verifiedDirs.add(current)
+            }
+        }
+
+        return candidatePath
+    }
+
+    private fun File.absPath(verifiedDirs: MutableSet<Path>): Path {
+        val candidate = File(baseDir, path)
+        val candidatePath = try {
+            candidate.toPath().toAbsolutePath().normalize()
+        } catch (e: InvalidPathException) {
+            throw InternalKSPException(
+                "Invalid Output path '$candidate': ${e.message}",
+                NonExistLocation,
+                this::class.java,
+            ).apply { initCause(e) }
+        }
+        val forbiddenDir = if (outputRootPath != cachesRootPath && outputRootPath.startsWith(cachesRootPath)) {
+            null
+        } else {
+            cachesRootPath
+        }
+        return requirePathWithin(outputRootPath, candidatePath, "Output", verifiedDirs, forbiddenDir)
+    }
+
+    private fun bakFor(absPath: Path, verifiedDirs: MutableSet<Path>): File {
+        val relative = outputRootPath.relativize(absPath)
+        return requirePathWithin(
+            backupRootPath,
+            backupRootPath.resolve(relative).normalize(),
+            "Backup",
+            verifiedDirs,
+        ).toFile()
+    }
 
     // Backups are copied with their timestamp, so an output that was restored or backed up and left alone matches.
     private fun File.matches(backup: File): Boolean {
@@ -449,16 +561,30 @@ abstract class IncrementalContextBase(
         // 2. Even if outputs are left from last compilation / processing, processors can still
         //    fail and the outputs will need to be restored.
 
+        val verifiedDirs = HashSet<Path>()
+        val generatedAbs = HashSet<Path>()
+        val backupsToWrite = outputs.mapNotNull { generated ->
+            val absPath = generated.absPath(verifiedDirs)
+            if (!generatedAbs.add(absPath)) null else absPath.toFile() to bakFor(absPath, verifiedDirs)
+        }
+        val restoredAbs = HashSet<Path>()
+        val outputsToRestore = cleanOutputs.mapNotNull { dst ->
+            val absPath = dst.absPath(verifiedDirs)
+            if (absPath in generatedAbs || !restoredAbs.add(absPath)) {
+                null
+            } else {
+                absPath.toFile() to bakFor(absPath, verifiedDirs)
+            }
+        }
+
         // Backup
-        outputs.forEach { generated ->
-            copyWithTimestamp(generated.abs(), generated.bak(), true)
+        backupsToWrite.forEach { (abs, bak) ->
+            copyWithTimestamp(abs, bak, true)
         }
 
         // Restore non-dirty outputs
-        cleanOutputs.forEach { dst ->
-            if (dst !in outputs) {
-                copyWithTimestamp(dst.bak(), dst.abs(), true)
-            }
+        outputsToRestore.forEach { (abs, bak) ->
+            copyWithTimestamp(bak, abs, true)
         }
     }
 
@@ -467,6 +593,9 @@ abstract class IncrementalContextBase(
         outputs: Set<File>,
         sourceToOutputs: Map<File, Set<File>>
     ) {
+        if (rebuild) {
+            sourceToOutputsMap.clear()
+        }
         // dirtyFiles may contain new files, which are unknown to sourceToOutputsMap.
         val oldOutputs = (
             dirtyFiles.flatMap { sourceToOutputsMap[it] ?: emptyList() } +
