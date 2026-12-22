@@ -409,6 +409,12 @@ abstract class KSPUnitTestSuite(
         runKSPTest("declarationOrder.kt")
     }
 
+    @TestMetadata("nestedDeclarationOrder.kt")
+    @Test
+    fun testNestedDeclarationOrder() {
+        runKSPTest("nestedDeclarationOrder.kt")
+    }
+
     @TestMetadata("declarationUtil.kt")
     @Test
     fun testDeclarationUtil() {
