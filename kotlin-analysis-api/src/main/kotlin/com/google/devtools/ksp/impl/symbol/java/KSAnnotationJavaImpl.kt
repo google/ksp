@@ -34,14 +34,21 @@ import com.intellij.psi.PsiAnnotationMemberValue
 import com.intellij.psi.PsiArrayInitializerMemberValue
 import com.intellij.psi.PsiArrayType
 import com.intellij.psi.PsiClass
+import com.intellij.psi.PsiClassObjectAccessExpression
+import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiField
+import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiJavaFile
+import com.intellij.psi.PsiLiteralExpression
 import com.intellij.psi.PsiLiteralValue
 import com.intellij.psi.PsiPrimitiveType
 import com.intellij.psi.PsiReference
+import com.intellij.psi.PsiReferenceExpression
 import com.intellij.psi.PsiType
 import com.intellij.psi.impl.compiled.ClsFileImpl
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.analysis.api.types.KaType
+import org.jetbrains.kotlin.asJava.classes.KtLightClassForFacade
 import org.jetbrains.kotlin.name.ClassId
 
 class KSAnnotationJavaImpl private constructor(
@@ -144,6 +151,7 @@ fun calcValue(value: PsiAnnotationMemberValue?, parent: KSNode?): Any? {
         }
         return KSAnnotationJavaImpl.getCached(value, null)
     }
+    value?.let(::recordConstantReferences)
     val result = when (value) {
         is PsiReference -> value.resolve()?.let { resolved ->
             JavaPsiFacade.getInstance(value.project).constantEvaluationHelper.computeConstantExpression(value)
@@ -223,5 +231,61 @@ fun calcValue(value: PsiAnnotationMemberValue?, parent: KSNode?): Any? {
         }
 
         else -> result
+    }
+}
+
+private fun PsiFile?.sourceJavaFile(): PsiJavaFile? =
+    (this as? PsiJavaFile)?.takeIf { it !is ClsFileImpl && it.virtualFile != null }
+
+private fun recordConstantReferences(element: PsiElement) {
+    if (!ResolverAAImpl.kspConfig.incremental) return
+    if (element is PsiLiteralExpression || element is PsiClassObjectAccessExpression) return
+    if (element.containingFile.sourceJavaFile() == null) return
+    recordConstantReferences(element, mutableSetOf())
+}
+
+private fun recordConstantReferences(
+    element: PsiElement,
+    visited: MutableSet<PsiElement>,
+) {
+    if (!visited.add(element)) return
+    if (element is PsiLiteralExpression || element is PsiClassObjectAccessExpression) return
+    val psiJavaFile = element.containingFile.sourceJavaFile() ?: return
+
+    if (element is PsiReferenceExpression) {
+        when (val resolved = element.resolve()) {
+            is PsiField -> {
+                val containingClass = resolved.containingClass
+                containingClass?.qualifiedName?.let { fqn ->
+                    ResolverAAImpl.instance.incrementalContext.recordLookup(psiJavaFile, fqn)
+                }
+                // Same-module Kotlin top-level consts are indexed in symbolsMap by callable name.
+                if (containingClass is KtLightClassForFacade) {
+                    ResolverAAImpl.instance.incrementalContext.recordLookup(
+                        psiJavaFile,
+                        containingClass.facadeClassFqName.parent().asString(),
+                        resolved.name,
+                    )
+                }
+                // Follow same-module Java constant initializers to record transitive upstream references.
+                if (resolved.containingFile.sourceJavaFile() != null) {
+                    resolved.initializer?.let { init ->
+                        recordConstantReferences(init, visited)
+                    }
+                }
+            }
+
+            is PsiClass -> {
+                resolved.qualifiedName?.let { fqn ->
+                    ResolverAAImpl.instance.incrementalContext.recordLookup(psiJavaFile, fqn)
+                }
+            }
+        }
+    }
+
+    var child = element.firstChild
+    while (child != null) {
+        recordConstantReferences(child, visited)
+        child = child.nextSibling
     }
 }

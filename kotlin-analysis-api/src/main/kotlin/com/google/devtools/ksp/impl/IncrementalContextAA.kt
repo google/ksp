@@ -88,6 +88,7 @@ class IncrementalContextAA(
     knownModified: List<File>,
     knownRemoved: List<File>,
     changedClasses: List<String>,
+    private val libraries: List<File> = emptyList(),
 ) : IncrementalContextBase(
     anyChangesWildcard,
     loggingOptions,
@@ -134,6 +135,9 @@ class IncrementalContextAA(
             classTrackerLogFile
         )
     override val classLookupCache = LookupStorageWrapperImpl(LookupStorage(classLookupCacheDir, icContext))
+
+    override fun extraChangedClasspathSymbols(): Collection<LookupSymbolWrapper> =
+        readChangedFacadeSymbols(changedClasses, libraries)
 
     private fun collectLookupRecordsBySymbol(): Map<LookupSymbolWrapper, List<String>> {
         val map = mutableMapOf<LookupSymbolWrapper, List<String>>()

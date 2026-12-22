@@ -42,6 +42,8 @@ import com.google.devtools.ksp.symbol.KSFile
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSVisitor
 import com.google.devtools.ksp.symbol.Origin
+import org.jetbrains.kotlin.cli.common.ExitCode as CompilerExitCode
+import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
 import org.jetbrains.kotlin.incremental.components.Position
 import org.jetbrains.kotlin.incremental.components.ScopeKind
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -55,8 +57,12 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.ObjectOutputStream
+import java.io.PrintStream
 import java.nio.file.FileSystemException
 import java.util.function.Supplier
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import javax.tools.ToolProvider
 
 /**
  * Tests for [IncrementalContextAA.tryEarlyExitIfClean]: KSP skips the session and the processors when an incremental
@@ -325,6 +331,199 @@ class IncrementalEarlyExitTest {
         assertFalse(processes(resolves, changed = listOf("java.util.concurrent.Executors"), libraries = libs))
     }
 
+    @Test
+    fun `isolating outputs are invalidated when a newly added library top-level const shadows a star import`() {
+        val lib2Jar = compileKotlinJar(
+            "lib2",
+            mapOf("p2/ShadowedConst.kt" to "package p2\n\nconst val SHADOWED_CONST = \"from_p2\"\n")
+        )
+        a.writeText(
+            """
+            package p1
+            import p2.*
+            annotation class Anno(val s: String)
+            @Anno(SHADOWED_CONST)
+            class A
+            """.trimIndent() + "\n"
+        )
+        val seenValues = mutableListOf<Any?>()
+        val resolves = processor { resolver, codeGenerator ->
+            val cls = resolver.getSymbolsWithAnnotation("p1.Anno").filterIsInstance<KSClassDeclaration>().single()
+            seenValues.add(cls.annotations.single().arguments.single().value)
+            codeGenerator.createNewFile(Dependencies(false, cls.containingFile!!), "p1", "Gen")
+                .use { it.write("gen".toByteArray()) }
+        }
+        runKsp(resolves, libraries = listOf(STDLIB_JAR, lib2Jar))
+        assertEquals(listOf("from_p2"), seenValues)
+
+        val lib1Jar = compileKotlinJar(
+            "lib1",
+            mapOf("p1/ShadowConst.kt" to "package p1\n\nconst val SHADOWED_CONST = \"from_p1\"\n")
+        )
+        assertTrue(
+            processes(resolves, changed = listOf("p1.ShadowConstKt"), libraries = listOf(STDLIB_JAR, lib2Jar, lib1Jar))
+        )
+        assertEquals(listOf("from_p2", "from_p1"), seenValues)
+        assertFalse(
+            processes(
+                resolves,
+                changed = listOf("java.util.concurrent.Executors"),
+                libraries = listOf(STDLIB_JAR, lib2Jar, lib1Jar),
+            )
+        )
+    }
+
+    @Test
+    fun `isolating outputs are invalidated when a library const referenced in a Java annotation changes`() {
+        a.writeText("package p1\nannotation class Anno(val value: Int)\n")
+        src("p1/J.java").writeText(
+            """
+            package p1;
+            @Anno(kotlin.io.ConstantsKt.DEFAULT_BUFFER_SIZE)
+            public class J {}
+            """.trimIndent() + "\n"
+        )
+        val seenValues = mutableListOf<Any?>()
+        val resolves = processor { resolver, codeGenerator ->
+            val cls = resolver.getSymbolsWithAnnotation("p1.Anno").filterIsInstance<KSClassDeclaration>().single()
+            seenValues.add(cls.annotations.single().arguments.single().value)
+            codeGenerator.createNewFile(Dependencies(false, cls.containingFile!!), "p1", "Gen")
+                .use { it.write("gen".toByteArray()) }
+        }
+        val libs = listOf(STDLIB_JAR)
+        runKsp(resolves, libraries = libs)
+        assertEquals(listOf(8192), seenValues)
+
+        assertTrue(processes(resolves, changed = listOf("kotlin.io.ConstantsKt"), libraries = libs))
+        assertFalse(processes(resolves, changed = listOf("java.util.concurrent.Executors"), libraries = libs))
+    }
+
+    @Test
+    fun `isolating outputs are invalidated when a library const in a Java compound annotation expression changes`() {
+        a.writeText("package p1\nannotation class Anno(val value: Int)\n")
+        src("p1/J.java").writeText(
+            """
+            package p1;
+            @Anno(kotlin.io.ConstantsKt.DEFAULT_BUFFER_SIZE + 1)
+            public class J {}
+            """.trimIndent() + "\n"
+        )
+        val seenValues = mutableListOf<Any?>()
+        val resolves = processor { resolver, codeGenerator ->
+            val cls = resolver.getSymbolsWithAnnotation("p1.Anno").filterIsInstance<KSClassDeclaration>().single()
+            seenValues.add(cls.annotations.single().arguments.single().value)
+            codeGenerator.createNewFile(Dependencies(false, cls.containingFile!!), "p1", "Gen")
+                .use { it.write("gen".toByteArray()) }
+        }
+        val libs = listOf(STDLIB_JAR)
+        runKsp(resolves, libraries = libs)
+        assertEquals(listOf(8193), seenValues)
+
+        assertTrue(processes(resolves, changed = listOf("kotlin.io.ConstantsKt"), libraries = libs))
+        assertFalse(processes(resolves, changed = listOf("java.util.concurrent.Executors"), libraries = libs))
+    }
+
+    @Test
+    fun `compiled Java library annotation constants do not record jar paths in lookup cache`() {
+        val libJar = compileJavaJar(
+            "javalib",
+            mapOf(
+                "p2/LibEnum.java" to "package p2;\npublic enum LibEnum { A }\n",
+                "p2/LibConsts.java" to "package p2;\npublic class LibConsts { public static final int VAL = 42; }\n",
+                "p2/LibAnno.java" to """
+                    package p2;
+                    import java.lang.annotation.Retention;
+                    import java.lang.annotation.RetentionPolicy;
+                    @Retention(RetentionPolicy.RUNTIME)
+                    public @interface LibAnno { LibEnum value(); }
+                """.trimIndent() + "\n",
+                "p2/LibHolder.java" to "package p2;\npublic class LibHolder { @LibAnno(LibEnum.A) public int field; }\n",
+            ),
+        )
+        a.writeText("package p1\nannotation class Anno(val value: Int)\n")
+        src("p1/J.java").writeText(
+            """
+            package p1;
+            @Anno(p2.LibConsts.VAL)
+            public class J {}
+            """.trimIndent() + "\n"
+        )
+        val seenValues = mutableListOf<Any?>()
+        val resolves = processor { resolver, codeGenerator ->
+            val cls = resolver.getSymbolsWithAnnotation("p1.Anno").filterIsInstance<KSClassDeclaration>().single()
+            seenValues.add(cls.annotations.single().arguments.single().value)
+            val holder = resolver.getClassDeclarationByName(resolver.getKSNameFromString("p2.LibHolder"))!!
+            val field = holder.declarations.filterIsInstance<KSPropertyDeclaration>()
+                .single { it.simpleName.asString() == "field" }
+            field.annotations.single().arguments.single().value
+            codeGenerator.createNewFile(Dependencies(false, cls.containingFile!!), "p1", "Gen")
+                .use { it.write("gen".toByteArray()) }
+        }
+        val libs = listOf(STDLIB_JAR, libJar)
+        runKsp(resolves, log = true, libraries = libs, experimentalPsiResolution = true)
+        assertEquals(listOf(42), seenValues)
+
+        val lookupLog = File(caches, "logs/kspLookupGraph.log").readText()
+        assertFalse(".jar!" in lookupLog, "Expected no raw jar paths in lookup log:\n$lookupLog")
+        assertTrue(
+            processes(resolves, changed = listOf("p2.LibConsts"), libraries = libs, experimentalPsiResolution = true)
+        )
+        assertFalse(
+            processes(
+                resolves,
+                changed = listOf("java.util.concurrent.Executors"),
+                libraries = libs,
+                experimentalPsiResolution = true,
+            )
+        )
+    }
+
+    private fun compileJavaJar(name: String, sources: Map<String, String>): File {
+        val srcDir = File(tmp, "java-lib-src/$name").apply { mkdirs() }
+        val classesDir = File(tmp, "java-lib-classes/$name").apply { mkdirs() }
+        val sourcePaths = sources.map { (path, content) ->
+            File(srcDir, path).apply {
+                parentFile.mkdirs()
+                writeText(content)
+            }.absolutePath
+        }
+        val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler())
+        val out = ByteArrayOutputStream()
+        val rc = compiler.run(null, PrintStream(out), PrintStream(out), *listOf("-d", classesDir.absolutePath).plus(sourcePaths).toTypedArray())
+        assertEquals(0, rc, "Failed to compile Java jar $name:\n$out")
+        val jar = File(tmp, "libs/$name.jar").apply { parentFile.mkdirs() }
+        ZipOutputStream(jar.outputStream()).use { zos ->
+            classesDir.walkTopDown().filter { it.isFile }.forEach { cls ->
+                zos.putNextEntry(ZipEntry(cls.relativeTo(classesDir).path.replace(File.separatorChar, '/')))
+                zos.write(cls.readBytes())
+                zos.closeEntry()
+            }
+        }
+        return jar
+    }
+
+    private fun compileKotlinJar(name: String, sources: Map<String, String>): File {
+        val srcDir = File(tmp, "lib-src/$name").apply { mkdirs() }
+        val sourcePaths = sources.map { (path, content) ->
+            File(srcDir, path).apply {
+                parentFile.mkdirs()
+                writeText(content)
+            }.absolutePath
+        }
+        val jar = File(tmp, "libs/$name.jar").apply { parentFile.mkdirs() }
+        val output = ByteArrayOutputStream()
+        val args = sourcePaths + listOf(
+            "-d", jar.absolutePath,
+            "-no-stdlib",
+            "-jvm-target", "17",
+            "-module-name", name,
+            "-classpath", STDLIB_JAR.absolutePath,
+        )
+        val exitCode = K2JVMCompiler().exec(PrintStream(output), *args.toTypedArray())
+        assertEquals(CompilerExitCode.OK, exitCode, "Failed to compile $name:\n$output")
+        return jar
+    }
+
     private fun src(path: String) = File(base, "src/main/kotlin/$path").apply {
         parentFile.mkdirs()
         writeText(if (extension == "java") "package p1; class $nameWithoutExtension {}" else "package p1")
@@ -409,9 +608,15 @@ class IncrementalEarlyExitTest {
         provider: SymbolProcessorProvider,
         changed: List<String>,
         libraries: List<File> = emptyList(),
+        experimentalPsiResolution: Boolean = false,
     ): Boolean {
         var created = false
-        runKsp(SymbolProcessorProvider { created = true; provider.create(it) }, changed, libraries = libraries)
+        runKsp(
+            SymbolProcessorProvider { created = true; provider.create(it) },
+            changed,
+            libraries = libraries,
+            experimentalPsiResolution = experimentalPsiResolution,
+        )
         return created
     }
 
@@ -420,15 +625,21 @@ class IncrementalEarlyExitTest {
         changed: List<String> = emptyList(),
         log: Boolean = false,
         libraries: List<File> = emptyList(),
-    ) = runKsp(Supplier { listOf(provider) }, changed, log, libraries)
+        experimentalPsiResolution: Boolean = false,
+    ) = runKsp(Supplier { listOf(provider) }, changed, log, libraries, experimentalPsiResolution)
 
     private fun runKsp(
         providers: Supplier<List<SymbolProcessorProvider>>,
         changed: List<String> = emptyList(),
         log: Boolean = false,
         libraries: List<File> = emptyList(),
+        experimentalPsiResolution: Boolean = false,
     ) {
-        val exitCode = KotlinSymbolProcessing(config(changed, log, libraries), providers, CommandLineKSPLogger()).execute()
+        val exitCode = KotlinSymbolProcessing(
+            config(changed, log, libraries, experimentalPsiResolution),
+            providers,
+            CommandLineKSPLogger(),
+        ).execute()
         assertEquals(KotlinSymbolProcessing.ExitCode.OK, exitCode)
     }
 
@@ -436,6 +647,7 @@ class IncrementalEarlyExitTest {
         changed: List<String> = emptyList(),
         log: Boolean = false,
         libraries: List<File> = emptyList(),
+        experimentalPsiResolution: Boolean = false,
     ): KSPJvmConfig {
         val srcRoot = a.parentFile.parentFile
         return KSPJvmConfig.Builder().apply {
@@ -458,6 +670,7 @@ class IncrementalEarlyExitTest {
             cachesDir = caches
             incremental = true
             incrementalLog = log
+            this.experimentalPsiResolution = experimentalPsiResolution
             modifiedSources = emptyList()
             removedSources = emptyList()
             changedClasses = changed
