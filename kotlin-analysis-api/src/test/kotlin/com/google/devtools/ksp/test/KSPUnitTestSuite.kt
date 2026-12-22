@@ -230,6 +230,13 @@ abstract class KSPUnitTestSuite(
         runKSPTest("asMemberOf.kt")
     }
 
+    @Bug("https://github.com/google/ksp/issues/3373", BugState.FIXED)
+    @TestMetadata("innerClassAsMemberOf.kt")
+    @Test
+    fun testInnerClassAsMemberOf() {
+        runKSPTest("innerClassAsMemberOf.kt")
+    }
+
     @TestMetadata("backingFields.kt")
     @Test
     fun testBackingFields() {
