@@ -72,8 +72,8 @@ abstract class IncrementalContextBase(
     protected val baseDir: File,
     protected val cachesDir: File,
     protected val kspOutputDir: File,
-    protected val knownModified: List<File>,
-    protected val knownRemoved: List<File>,
+    knownModified: List<File>,
+    knownRemoved: List<File>,
     protected val changedClasses: List<String>,
 ) {
     // Symbols defined in changed files. This is used to update symbolsMap in the end.
@@ -142,8 +142,9 @@ abstract class IncrementalContextBase(
     private fun updateFromRemovedOutputs() {
         val removedOutputs = sourceToOutputsMap[removedOutputsKey] ?: return
 
-        symbolLookupCache.removeLookupsFrom(removedOutputs.asSequence())
-        classLookupCache.removeLookupsFrom(removedOutputs.asSequence())
+        val removedLookupFiles = removedOutputs.map { it.lookupPath() }
+        symbolLookupCache.removeLookupsFrom(removedLookupFiles.asSequence())
+        classLookupCache.removeLookupsFrom(removedLookupFiles.asSequence())
         removedOutputs.forEach {
             symbolsMap.remove(it)
             sealedMap.remove(it)
@@ -153,11 +154,15 @@ abstract class IncrementalContextBase(
     }
 
     private fun updateLookupCache(dirtyFiles: Collection<File>) {
-        symbolLookupCache.update(symbolLookupTracker, dirtyFiles, knownRemoved)
+        // LookupTracker stores absolute file paths and RelativeFileToPathConverter.toPath returns File.path verbatim,
+        // so pass normalized absolute paths (without resolving symlinks) to purge stale entries.
+        val dirtyLookupFiles = dirtyFiles.map { it.lookupPath() }
+        val removedLookupFiles = removed.map { it.lookupPath() }
+        symbolLookupCache.update(symbolLookupTracker, dirtyLookupFiles, removedLookupFiles)
         symbolLookupCache.flush()
         symbolLookupCache.close()
 
-        classLookupCache.update(classLookupTracker, dirtyFiles, knownRemoved)
+        classLookupCache.update(classLookupTracker, dirtyLookupFiles, removedLookupFiles)
         classLookupCache.flush()
         classLookupCache.close()
     }
@@ -424,7 +429,8 @@ abstract class IncrementalContextBase(
         sourceToOutputsMap.flush()
     }
 
-    private fun File.abs() = File(baseDir, path)
+    private fun File.abs() = if (isAbsolute) this else File(baseDir, path)
+    private fun File.lookupPath() = abs().absoluteFile.normalize()
     private fun File.bak() = File(File(cachesDir, "backups"), abs().toRelativeString(kspOutputDir))
 
     // Backups are copied with their timestamp, so an output that was restored or backed up and left alone matches.
