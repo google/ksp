@@ -441,9 +441,9 @@ abstract class KSPUnitTestSuite(
 
     @TestMetadata("enumModifiers.kt")
     @Test
-    @Bug("https://github.com/google/ksp/issues/2271", BugState.OPEN)
+    @Bug("https://github.com/google/ksp/issues/2271", BugState.FIXED)
     fun testEnumModifiers() {
-        runThrowingKSPTest("enumModifiers.kt")
+        runKSPTest("enumModifiers.kt")
     }
 
     @TestMetadata("errorTypes.kt")

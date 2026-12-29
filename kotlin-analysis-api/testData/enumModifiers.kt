@@ -16,24 +16,14 @@
  */
 
 // TEST PROCESSOR: EnumModifierProcessor
-// PROCESSOR INPUT: MyLibEnum, MySrcEnum, MyLibEnum.ONE, MySrcEnum.FOUR
+// PROCESSOR INPUT: MyLibEnum, MySrcEnum, MyLibEnum.ONE, MySrcEnum.FOUR, JavaLib.ENTRY, JavaSrc.ENTRY
 // EXPECTED:
-// MyLibEnum: ACC_ENUM
-// MyLibEnum: ACC_FINAL
-// MyLibEnum: ACC_PUBLIC
-// MyLibEnum: ACC_SUPER
-// MyLibEnum.ONE: ACC_ENUM
-// MyLibEnum.ONE: ACC_FINAL
-// MyLibEnum.ONE: ACC_PUBLIC
-// MyLibEnum.ONE: ACC_STATIC
-// MySrcEnum: ACC_ENUM
-// MySrcEnum: ACC_FINAL
-// MySrcEnum: ACC_PUBLIC
-// MySrcEnum: ACC_SUPER
-// MySrcEnum.FOUR: ACC_ENUM
-// MySrcEnum.FOUR: ACC_FINAL
-// MySrcEnum.FOUR: ACC_PUBLIC
-// MySrcEnum.FOUR: ACC_STATIC
+// JavaLib.ENTRY: [FINAL, JAVA_STATIC, PUBLIC]
+// JavaSrc.ENTRY: [FINAL, JAVA_STATIC, PUBLIC]
+// MyLibEnum.ONE: [FINAL, PUBLIC]
+// MyLibEnum: [ENUM, FINAL, PUBLIC]
+// MySrcEnum.FOUR: []
+// MySrcEnum: [ENUM]
 // END
 
 // MODULE: lib
@@ -45,6 +35,9 @@ enum class MyLibEnum {
     THREE
 }
 
+// FILE: JavaLib.java
+public enum JavaLib { ENTRY }
+
 // MODULE: main(lib)
 // FILE: MySrcEnum.kt
 
@@ -53,3 +46,6 @@ enum class MySrcEnum {
     FIVE,
     SIX
 }
+
+// FILE: JavaSrc.java
+public enum JavaSrc { ENTRY }

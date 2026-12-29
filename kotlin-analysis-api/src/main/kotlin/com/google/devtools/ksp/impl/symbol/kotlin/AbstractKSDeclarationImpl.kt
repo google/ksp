@@ -40,6 +40,7 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassLikeSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaDeclarationSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaEnumEntrySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaFunctionSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaJavaFieldSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
@@ -73,6 +74,12 @@ abstract class AbstractKSDeclarationImpl : KSDeclaration, Deferrable {
             when (val ktDeclarationSymbol = this.ktDeclarationSymbol) {
                 is KaPropertySymbol -> ktDeclarationSymbol.toModifiers()
                 is KaClassSymbol -> ktDeclarationSymbol.toModifiers()
+                is KaEnumEntrySymbol -> buildSet {
+                    add(ktDeclarationSymbol.visibility.toModifier())
+                    add(ktDeclarationSymbol.modality.toModifier())
+                    // Java enum constants are implicitly static fields.
+                    if (origin == Origin.JAVA_LIB) add(Modifier.JAVA_STATIC)
+                }
                 is KaFunctionSymbol -> ktDeclarationSymbol.toModifiers()
                 is KaJavaFieldSymbol -> ktDeclarationSymbol.toModifiers()
                 is KaTypeAliasSymbol -> ktDeclarationSymbol.toModifiers()
