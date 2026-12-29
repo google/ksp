@@ -498,14 +498,14 @@ abstract class KspAATask @Inject constructor(
                             .map { it.toBoolean() }
                             .orElse(false)
                     )
-                    // Reuse processor classloaders across modules in the same build by default.
-                    // Can be disabled via -Pksp.classloader.cache.processors=false if extended
-                    // classloader/static-state lifetimes cause heap or metaspace pressure or break stateful processors.
+                    // Opt-in: reuse processor classloaders across modules in the same build.
+                    // Off by default because a shared classloader leaks static state across modules and
+                    // across concurrent tasks for stateful processors, and extends classloader lifetimes.
                     cfg.cacheProcessorClassloader.value(
                         project.providers
                             .gradleProperty("ksp.classloader.cache.processors")
                             .map { it.toBoolean() }
-                            .orElse(true)
+                            .orElse(false)
                     )
                     // TODO: pass targets of common
                 }

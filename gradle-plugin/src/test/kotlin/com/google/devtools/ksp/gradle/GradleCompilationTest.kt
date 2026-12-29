@@ -795,13 +795,13 @@ class GradleCompilationTest(isExperimentalPsiResolution: Boolean) {
         val defaultFailure = testRule.runner()
             .withArguments("app:assemble")
             .buildAndFail()
-        assertThat(defaultFailure.output).contains(oomHint)
-        assertThat(defaultFailure.output).contains("-Pksp.classloader.cache.processors=false")
+        assertThat(defaultFailure.output).doesNotContain(oomHint)
 
-        val disabledFailure = testRule.runner()
-            .withArguments("app:assemble", "-Pksp.classloader.cache.processors=false")
+        val enabledFailure = testRule.runner()
+            .withArguments("app:assemble", "-Pksp.classloader.cache.processors=true")
             .buildAndFail()
-        assertThat(disabledFailure.output).doesNotContain(oomHint)
+        assertThat(enabledFailure.output).contains(oomHint)
+        assertThat(enabledFailure.output).contains("-Pksp.classloader.cache.processors=false")
     }
 }
 

@@ -121,15 +121,15 @@ class IncrementalAnnotationArgumentClassReferences(experimentalPsiResolution: Bo
 
     /**
      * Both `:upstream` and `:downstream` apply the same processor, so they resolve an identical
-     * processor classpath. By default (unset) and with `-Pksp.classloader.cache.processors=true`
-     * they must share a single processor classloader; with `-Pksp.classloader.cache.processors=false`
-     * each gets its own.
+     * processor classpath. By default (unset) and with `-Pksp.classloader.cache.processors=false`
+     * each gets its own processor classloader; with `-Pksp.classloader.cache.processors=true`
+     * they must share a single one within a build and get a fresh one on the next build.
      *
      * Also asserts that caching does not change what the processor does.
      *
-     * Reuse and output parity are asserted from the same three builds rather than split across
-     * separate tests: each build of this project is expensive, and sharing them avoids repeating
-     * them. Worth splitting if this fixture ever becomes cheap to build.
+     * Reuse, cross-build clearing, and output parity are asserted from the same builds rather than
+     * split across separate tests: each build of this project is expensive, and sharing them avoids
+     * repeating them. Worth splitting if this fixture ever becomes cheap to build.
      */
     @Test
     fun testProcessorClassloaderCaching() {
@@ -157,9 +157,10 @@ class IncrementalAnnotationArgumentClassReferences(experimentalPsiResolution: Bo
             return RunResult(loaders, result.output.lines().filter { it.startsWith(PROCESSOR_LABEL) })
         }
 
-        val defaultRun = build(cacheEnabled = null, expectedLoaders = 1)
+        val defaultRun = build(cacheEnabled = null, expectedLoaders = 2)
         val offRun = build(cacheEnabled = false, expectedLoaders = 2)
         val onRun = build(cacheEnabled = true, expectedLoaders = 1)
+        val secondOnRun = build(cacheEnabled = true, expectedLoaders = 1)
 
         // Caching the classloader must not change processing behaviour.
         Assert.assertEquals(offRun.processed, defaultRun.processed)
@@ -168,9 +169,9 @@ class IncrementalAnnotationArgumentClassReferences(experimentalPsiResolution: Bo
         // The cache is build-scoped: loaders must be closed and cleared when a build finishes so
         // they do not leak across builds or keep processor jars locked on Windows.
         Assert.assertNotEquals(
-            "expected processor classloader cache to be cleared between builds, got ${defaultRun.loaders}",
-            defaultRun.loaders,
-            onRun.loaders
+            "expected processor classloader cache to be cleared between builds, got ${onRun.loaders}",
+            onRun.loaders,
+            secondOnRun.loaders
         )
     }
 
