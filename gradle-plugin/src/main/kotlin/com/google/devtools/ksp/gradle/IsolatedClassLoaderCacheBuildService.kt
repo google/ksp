@@ -61,10 +61,10 @@ object IsolatedClassLoaderCache {
      * so local processor jars are not locked across builds on Windows, edits to local processors
      * take effect on the next build, and processor static state does not leak across builds.
      *
-     * Enabled by default and configurable via the `ksp.classloader.cache.processors` Gradle
-     * property. Because reusing a loader keeps processor classes and any static state they hold
-     * alive until the end of the build, builds that encounter heap or metaspace pressure or use
-     * stateful processors can disable it with `ksp.classloader.cache.processors=false`.
+     * Opt-in (disabled by default) via the `ksp.classloader.cache.processors=true` Gradle
+     * property. Off by default because reusing a loader keeps processor classes alive until the
+     * end of the build and shares any static state across modules and concurrent tasks, which can
+     * cause heap or metaspace pressure or break stateful processors.
      */
     internal val processorCache = ConcurrentHashMap<ProcessorClassLoaderKey, URLClassLoader>()
 
