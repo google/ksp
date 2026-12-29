@@ -33,8 +33,8 @@ import com.intellij.psi.PsiPackage
 import com.intellij.util.containers.MultiMap
 import java.io.Closeable
 import java.io.File
+import java.nio.file.FileSystemException
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
@@ -85,15 +85,16 @@ abstract class IncrementalContextBase(
 
     // Sealed classes / interfaces on which `getSealedSubclasses` is invoked.
     // This is saved across processing.
-    protected val sealedMap = FileToSymbolsMap(File(cachesDir, "sealed"))
+    protected val sealedMap by lazy(LazyThreadSafetyMode.NONE) { FileToSymbolsMap(File(cachesDir, "sealed")) }
 
     // Symbols defined in each file. This is saved across processing.
-    protected val symbolsMap = FileToSymbolsMap(File(cachesDir, "symbols"))
+    // Loaded lazily because tryEarlyExitIfClean never inspects defined symbols.
+    protected val symbolsMap by lazy(LazyThreadSafetyMode.NONE) { FileToSymbolsMap(File(cachesDir, "symbols")) }
 
     private val cachesUpToDateFile = File(cachesDir, "caches.uptodate")
     private val rebuild = !cachesUpToDateFile.exists()
 
-    private val logsDir = File(cachesDir, "logs").apply { mkdirs() }
+    private val logsDir by lazy(LazyThreadSafetyMode.NONE) { File(cachesDir, "logs").apply { mkdirs() } }
     protected val buildTime = Date().time
 
     private val modified = knownModified.map { it.relativeTo(baseDir) }.toSet()
@@ -107,7 +108,9 @@ abstract class IncrementalContextBase(
     protected abstract val classLookupTracker: LookupTrackerWrapper
     protected abstract val classLookupCache: LookupStorageWrapper
 
-    private val sourceToOutputsMap = FileToFilesMap(File(cachesDir, "sourceToOutputs"))
+    private val sourceToOutputsMap by lazy(LazyThreadSafetyMode.NONE) {
+        FileToFilesMap(File(cachesDir, "sourceToOutputs"))
+    }
 
     private val onDemandImportsCache = ConcurrentHashMap<PsiJavaFile, List<String>>()
 
@@ -251,42 +254,56 @@ abstract class IncrementalContextBase(
      * [allSourceFiles] is only used for logging and is only called when incremental logging is enabled.
      */
     fun tryEarlyExitIfClean(allSourceFiles: () -> Collection<File>): Boolean = closeFilesOnException {
-        if (!canSkipProcessing()) {
-            return@closeFilesOnException false
-        }
+        val toRestore = collectOutputsToRestoreIfClean() ?: return@closeFilesOnException false
         if (loggingOptions.incrementalLoggingEnabled) {
             logDirtyFiles(emptyList(), allSourceFiles().map { it.toRelativeFile() }.distinct())
             logBeforeCacheFlush(emptySet(), emptyMap())
         }
-        restoreCleanOutputs()
+        restoreCleanOutputs(toRestore)
         closeFiles()
         true
     }
 
-    private fun canSkipProcessing(): Boolean {
-        if (!isIncremental || rebuild) return false
+    // Returns the (backup, output) pairs that need copying when processing can be skipped, or null if KSP must run.
+    // Checks each clean output and its backup with a single readAttributes pair instead of stat-ing twice.
+    private fun collectOutputsToRestoreIfClean(): List<Pair<File, File>>? {
+        if (!isIncremental || rebuild) return null
         // A missing key means the caches were written by an older KSP that didn't record outputs without sources
         // (Dependencies(false)). We can't prove there are none, and they'd be lost if we exited early.
-        if (unassociatedOutputsKey !in sourceToOutputsMap) return false
+        if (unassociatedOutputsKey !in sourceToOutputsMap) return null
         // No changed inputs means there is nothing to reprocess. Newly defined symbols can be ignored:
         // they only come from modified files.
-        if (changedInputs().isNotEmpty()) return false
-        // If an output can't be restored (neither it nor its backup exists), let the normal path handle it. It
-        // invalidates caches.uptodate before restoring, so the next run is a full rebuild instead of the same failure.
-        if (cleanOutputs().any { !it.abs().exists() && !it.bak().exists() }) return false
-        return true
+        if (changedInputs().isNotEmpty()) return null
+        val backupsDir = File(cachesDir, "backups")
+        val toRestore = mutableListOf<Pair<File, File>>()
+        val seen = HashSet<File>()
+        for (outputs in sourceToOutputsMap.values) {
+            for (output in outputs) {
+                if (!seen.add(output)) continue
+                val abs = output.abs()
+                val bak = File(backupsDir, abs.toRelativeString(kspOutputDir))
+                val absAttr = abs.attributesOrNull()
+                val bakAttr = bak.attributesOrNull()
+                // If an output can't be restored (neither it nor its backup exists), let the normal path handle it. It
+                // invalidates caches.uptodate before restoring, so the next run is a full rebuild instead of the same
+                // failure.
+                if (absAttr == null && bakAttr == null) return null
+                if (bakAttr != null && (absAttr == null || !absAttr.matches(bakAttr))) {
+                    toRestore.add(bak to abs)
+                }
+            }
+        }
+        return toRestore
     }
 
     // Like the restore step in updateOutputs, outputs are restored from their backups. Outputs with the same size and
     // timestamp as their backup are skipped: the Gradle plugin only deletes outputs when KSP processes, so on an early
     // exit they are usually still in place. If they were changed outside of KSP, Gradle reruns the task
     // non-incrementally, which invalidates the caches, so there is no early exit.
-    private fun restoreCleanOutputs() {
+    private fun restoreCleanOutputs(toRestore: List<Pair<File, File>>) {
         try {
-            cleanOutputs().forEach { output ->
-                val bak = output.bak()
-                val abs = output.abs()
-                if (bak.exists() && !abs.matches(bak)) copyWithTimestamp(bak, abs, true)
+            toRestore.forEach { (bak, abs) ->
+                copyWithTimestamp(bak, abs, true)
             }
         } catch (e: Exception) {
             // Like updateCachesAndOutputs: make the next run a full rebuild rather than failing the same way again.
@@ -294,8 +311,6 @@ abstract class IncrementalContextBase(
             throw e
         }
     }
-
-    private fun cleanOutputs(): Set<File> = sourceToOutputsMap.values.flatten().toSet()
 
     // Files in this module that looked up a class that changed on the classpath.
     private fun dirtyFilesByClasspath(): Set<File> = changedClasses.flatMap { fqn ->
@@ -434,17 +449,16 @@ abstract class IncrementalContextBase(
     private fun File.bak() = File(File(cachesDir, "backups"), abs().toRelativeString(kspOutputDir))
 
     // Backups are copied with their timestamp, so an output that was restored or backed up and left alone matches.
-    private fun File.matches(backup: File): Boolean {
-        val attributes = attributesOrNull() ?: return false
-        val backupAttributes = backup.attributesOrNull() ?: return false
-        return attributes.isRegularFile &&
-            attributes.size() == backupAttributes.size() &&
-            attributes.lastModifiedTime().toMillis() == backupAttributes.lastModifiedTime().toMillis()
-    }
+    private fun BasicFileAttributes.matches(backup: BasicFileAttributes): Boolean =
+        isRegularFile &&
+            size() == backup.size() &&
+            lastModifiedTime().toMillis() == backup.lastModifiedTime().toMillis()
 
     private fun File.attributesOrNull(): BasicFileAttributes? = try {
         Files.readAttributes(toPath(), BasicFileAttributes::class.java)
-    } catch (e: NoSuchFileException) {
+    } catch (_: FileSystemException) {
+        // Covers NoSuchFileException and e.g. ENOTDIR when a parent component was replaced by a regular file, so
+        // restoreCleanOutputs still reports the failure and invalidates caches.uptodate.
         null
     }
 
@@ -535,8 +549,9 @@ abstract class IncrementalContextBase(
         }
     }
 
-    // Doesn't flush the caches: they are only written by updateCachesAndOutputs. Called on errors, where writing
-    // half-updated caches while caches.uptodate is still present would corrupt the next incremental run.
+    // Doesn't touch or flush the lazy maps: they are only written by updateCachesAndOutputs. Called on early exit and
+    // on errors, where initializing maps is unnecessary and writing half-updated caches while caches.uptodate is still
+    // present would corrupt the next incremental run.
     fun closeFiles() {
         onDemandImportsCache.clear()
         symbolLookupCache.close()
@@ -611,6 +626,7 @@ abstract class IncrementalContextBase(
         sourceToOutputsMap.flush()
         updateOutputs(dirtyOutputs, cleanOutputs)
 
+        cachesDir.mkdirs()
         cachesUpToDateFile.createNewFile()
         assert(cachesUpToDateFile.exists())
     }
