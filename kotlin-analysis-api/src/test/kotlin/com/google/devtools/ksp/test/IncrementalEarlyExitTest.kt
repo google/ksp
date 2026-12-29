@@ -146,6 +146,60 @@ class IncrementalEarlyExitTest {
     }
 
     @Test
+    fun `exits early after a modified or removed source stops referencing a classpath symbol`() {
+        val j = src("p1/J.java")
+        val kept = src("p1/Kept.kt")
+        val removed = src("p1/Removed.kt")
+        build(mapOf(a to setOf(aGen)), sources = listOf(a, j, kept, removed)) { tracker ->
+            tracker.classTracker.record(a.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "OldClass")
+            tracker.symbolTracker.record(j.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "OldSymbol")
+            tracker.classTracker.record(kept.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "StillUsed")
+            tracker.classTracker.record(removed.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "RemovedClass")
+        }
+        assertFalse(canExitEarly(changed = listOf("p1.OldClass")))
+        assertFalse(canExitEarly(changed = listOf("p1.OldSymbol")))
+        assertFalse(canExitEarly(changed = listOf("p1.RemovedClass")))
+
+        val unnormalizedRemoved = File(removed.parentFile, "..${File.separator}p1${File.separator}${removed.name}")
+        build(
+            mapOf(a to setOf(aGen)),
+            modified = listOf(a, j),
+            removed = listOf(unnormalizedRemoved),
+            sources = listOf(a, j, kept),
+        ) { tracker ->
+            tracker.classTracker.record(a.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "NewClass")
+        }
+
+        assertTrue(canExitEarly(changed = listOf("p1.OldClass")), "stale class lookup on modified Kotlin file")
+        assertTrue(canExitEarly(changed = listOf("p1.OldSymbol")), "stale symbol lookup on modified Java file")
+        assertTrue(canExitEarly(changed = listOf("p1.RemovedClass")), "stale class lookup on removed source")
+        assertFalse(canExitEarly(changed = listOf("p1.NewClass")), "new lookup on modified file must stay")
+        assertFalse(canExitEarly(changed = listOf("p1.StillUsed")), "lookup on untouched file must stay")
+    }
+
+    @Test
+    fun `exits early after a removed output stops referencing a classpath symbol`() {
+        // `out` is a sibling of `base`, so `aGen` is stored under a `..` relative path and requires normalization.
+        build(mapOf(a to setOf(aGen)), sources = listOf(a, aGen)) { tracker ->
+            tracker.classTracker.record(a.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "SourceDep")
+            tracker.classTracker.record(aGen.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "GenClass")
+            tracker.symbolTracker.record(aGen.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "GenSymbol")
+        }
+        assertFalse(canExitEarly(changed = listOf("p1.GenClass")))
+        assertFalse(canExitEarly(changed = listOf("p1.GenSymbol")))
+
+        // Drop `aGen`; it is recorded under removedOutputsKey and purged on the next calcDirtyFiles run.
+        build(sourceToOutputs = emptyMap(), modified = listOf(a), sources = listOf(a)) { tracker ->
+            tracker.classTracker.record(a.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "SourceDep")
+        }
+        build(sourceToOutputs = emptyMap(), sources = listOf(a))
+
+        assertTrue(canExitEarly(changed = listOf("p1.GenClass")), "stale class lookup on removed sibling output")
+        assertTrue(canExitEarly(changed = listOf("p1.GenSymbol")), "stale symbol lookup on removed sibling output")
+        assertFalse(canExitEarly(changed = listOf("p1.SourceDep")), "lookup on kept source must stay")
+    }
+
+    @Test
     fun `no early exit when a changed class has a NoSourceFile output`() {
         build(mapOf(File(NoSourceFile(base, "p1.L4").filePath) to setOf(aGen)))
 
@@ -359,11 +413,12 @@ class IncrementalEarlyExitTest {
         sourceToOutputs: Map<File, Set<File>>,
         outputs: Set<File> = sourceToOutputs.values.flatten().toSet(),
         modified: List<File> = emptyList(),
+        removed: List<File> = emptyList(),
         sources: List<File> = listOf(a),
         recordLookups: (DualLookupTracker) -> Unit = {},
     ) {
         val tracker = DualLookupTracker()
-        context(modified = modified, tracker = tracker).run {
+        context(modified = modified, removed = removed, tracker = tracker).run {
             val dirty = calcDirtyFiles(sources.map(::FakeKSFile))
             recordLookups(tracker)
             val relative = sourceToOutputs.entries.associate { (src, outs) ->
