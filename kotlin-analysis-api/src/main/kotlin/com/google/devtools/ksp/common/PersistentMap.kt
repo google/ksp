@@ -43,7 +43,8 @@ abstract class PersistentMap<K, V>(
 
     @OptIn(ExperimentalSerializationApi::class)
     fun flush() {
-        storage.outputStream().use {
+        storage.parentFile?.mkdirs()
+        storage.outputStream().buffered().use {
             Json.encodeToStream(serializer, m.toMap(), it)
         }
     }
