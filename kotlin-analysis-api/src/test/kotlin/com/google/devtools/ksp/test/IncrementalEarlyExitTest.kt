@@ -277,6 +277,43 @@ class IncrementalEarlyExitTest {
     }
 
     @Test
+    fun `early exit and closeFiles skip uninitialized lazy caches and logsDir when logging is off`() {
+        assertFalse(caches.exists())
+        build(mapOf(a to setOf(aGen)))
+        assertFalse(File(caches, "logs").exists(), "logsDir must not be created when incremental logging is off")
+
+        // Corrupt symbols JSON: early exit must neither read nor overwrite it.
+        val symbols = File(caches, "symbols")
+        symbols.writeText("{not valid json")
+        assertTrue(canExitEarly(changed = listOf("p1.Unrelated")))
+        assertEquals("{not valid json", symbols.readText())
+        assertFalse(File(caches, "logs").exists())
+
+        // closeFilesOnException must not initialize or flush any lazy map.
+        val sealed = File(caches, "sealed").apply { writeText("{not valid json") }
+        val sourceToOutputs = File(caches, "sourceToOutputs").apply { writeText("{not valid json") }
+        val boom = IllegalStateException("boom")
+        assertSame(boom, assertThrows(IllegalStateException::class.java) { context().closeFilesOnException { throw boom } })
+        assertEquals("{not valid json", sealed.readText())
+        assertEquals("{not valid json", sourceToOutputs.readText())
+
+        // Non-incremental or rebuild runs must also skip sourceToOutputs and sealed.
+        assertFalse(canExitEarly(incremental = false))
+        upToDate.delete()
+        assertFalse(canExitEarly())
+    }
+
+    @Test
+    fun `PersistentMap flush creates missing parent directories and persists entries`() {
+        val nested = File(tmp, "missing${File.separator}sub${File.separator}sourceToOutputs")
+        FileToFilesMap(nested).apply {
+            put(a.relativeTo(base), listOf(aGen.relativeTo(base)))
+            flush()
+        }
+        assertEquals(listOf(aGen.relativeTo(base)), FileToFilesMap(nested)[a.relativeTo(base)])
+    }
+
+    @Test
     fun `a failure while restoring outputs invalidates the caches`() {
         build(mapOf(a to setOf(aGen)))
         out.deleteRecursively()
