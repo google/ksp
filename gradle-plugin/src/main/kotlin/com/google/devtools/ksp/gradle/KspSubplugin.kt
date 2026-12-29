@@ -451,6 +451,14 @@ internal fun findClasspathChanges(
     if (classpathChanges is KaptClasspathChanges.Unknown || changes is SourcesChanges.Unknown) {
         cacheDir.deleteRecursively()
         cacheDir.mkdirs()
+    } else if (
+        allDataFiles == previousDataFiles &&
+        changedFiles.none { it in allDataFiles }
+    ) {
+        // KaptClasspathChanges is sealed (Known/Unknown), so here it is Known: Kapt verified that
+        // all snapshot files loaded, both ordered classpaths match, and every structure file entry
+        // was reused unchanged, so rewriting the snapshot would be a no-op.
+        return classpathChanges
     }
     currentSnapshot.writeToCache()
 
