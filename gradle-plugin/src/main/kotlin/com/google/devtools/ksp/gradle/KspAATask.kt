@@ -151,12 +151,8 @@ abstract class KspAATask @Inject constructor(
                 KotlinPlatformType.jvm, KotlinPlatformType.androidJvm -> {
                     getCPChanges(
                         inputChanges,
-                        listOf(
-                            kspConfig.sourceRoots,
-                            kspConfig.javaSourceRoots,
-                            kspConfig.commonSourceRoots,
-                            kspConfig.classpathStructure,
-                        ),
+                        // Only inspect classpathStructure; source root changes are already collected above.
+                        listOf(kspConfig.classpathStructure),
                         kspConfig.cachesDir.asFile.get(),
                         kspConfig.classpathStructure,
                         kspConfig.libraries,

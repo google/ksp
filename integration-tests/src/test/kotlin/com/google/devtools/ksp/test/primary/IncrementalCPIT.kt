@@ -156,6 +156,61 @@ class IncrementalCPIT(experimentalPsiResolution: Boolean) {
     }
 
     @Test
+    fun testSnapshotNotRewrittenOnSourceOnlyEdit() {
+        val task = ":workload:kspKotlin"
+        val runner = GradleRunner.create().withProjectDir(project.root).withArguments(task, "--no-build-cache")
+        Assert.assertEquals(TaskOutcome.SUCCESS, runner.build().task(task)?.outcome)
+
+        val cacheDir = File(project.root, "workload/build/kspCaches/main")
+        val snapshotFiles = listOf(
+            File(cacheDir, "classpath-structure.bin"),
+            File(cacheDir, "classpath-entries.bin"),
+            File(cacheDir, "ap-classpath-entries.bin"),
+        )
+        val structure = snapshotFiles[0]
+        val entries = snapshotFiles[1]
+        val upstream = File(project.root, "l2/src/main/kotlin/p1/L2.kt")
+        val source = File(project.root, "workload/src/main/kotlin/p1/K1.kt")
+        val originalUpstream = upstream.readText()
+        fun runAndCheckAbiChange() {
+            val result = runner.build()
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(task)?.outcome)
+            val processed = result.output.lines().filter { it.startsWith("w: [ksp]") }.toSet()
+            Assert.assertEquals(emptyMessage + setOf("w: [ksp] p1/K1.kt", "w: [ksp] p1/K2.kt"), processed)
+        }
+
+        // ABI edit rewrites the snapshot.
+        Assert.assertTrue(structure.setLastModified(10_000))
+        val staleTimestamp = structure.lastModified()
+        upstream.appendText("\n{ val v100 = 100 }\n")
+        runAndCheckAbiChange()
+        Assert.assertNotEquals(staleTimestamp, structure.lastModified())
+
+        // Source-only edit skips rewriting all snapshot files.
+        val timestamps = snapshotFiles.associateWith {
+            Assert.assertTrue(it.setLastModified(10_000))
+            it.lastModified()
+        }
+        source.appendText("\n// Source-only edit.\n")
+        Assert.assertEquals(TaskOutcome.SUCCESS, runner.build().task(task)?.outcome)
+        timestamps.forEach { (file, ts) -> Assert.assertEquals(ts, file.lastModified()) }
+
+        // Reverting the ABI edit is still detected and rewrites the snapshot.
+        upstream.writeText(originalUpstream)
+        runAndCheckAbiChange()
+        Assert.assertNotEquals(staleTimestamp, structure.lastModified())
+
+        // Missing classpath-entries.bin triggers a rebuild and rewrites the snapshot even on a source-only edit.
+        Assert.assertTrue(entries.delete())
+        Assert.assertTrue(structure.setLastModified(10_000))
+        source.appendText("\n// Trigger after deleting classpath-entries.bin.\n")
+        val rebuilt = runner.build()
+        Assert.assertEquals(TaskOutcome.SUCCESS, rebuilt.task(task)?.outcome)
+        Assert.assertTrue(entries.exists())
+        Assert.assertNotEquals(staleTimestamp, structure.lastModified())
+    }
+
+    @Test
     fun testCPChanges() {
         val gradleRunner = GradleRunner.create().withProjectDir(project.root)
 
