@@ -263,9 +263,9 @@ abstract class IncrementalContextBase(
         // A missing key means the caches were written by an older KSP that didn't record outputs without sources
         // (Dependencies(false)). We can't prove there are none, and they'd be lost if we exited early.
         if (unassociatedOutputsKey !in sourceToOutputsMap) return false
-        // Nothing to propagate from means calcDirtyFiles would return no files. Newly defined symbols can be ignored:
+        // No changed inputs means there is nothing to reprocess. Newly defined symbols can be ignored:
         // they only come from modified files.
-        if (initialDirtyFiles().isNotEmpty()) return false
+        if (changedInputs().isNotEmpty()) return false
         // If an output can't be restored (neither it nor its backup exists), let the normal path handle it. It
         // invalidates caches.uptodate before restoring, so the next run is a full rebuild instead of the same failure.
         if (cleanOutputs().any { !it.abs().exists() && !it.bak().exists() }) return false
@@ -303,18 +303,23 @@ abstract class IncrementalContextBase(
         NoSourceFile(baseDir, fqn).filePath.toRelativeFile()
     }.toSet()
 
-    // The files from which calcDirtyFiles propagates dirtiness, apart from those that look up newly defined symbols.
-    // Shared with canSkipProcessing so that both agree on what is dirty.
-    private fun initialDirtyFiles(dirtyFilesByCP: Set<File> = dirtyFilesByClasspath()): Set<File> = buildSet {
+    // The files that are dirty because of what changed since the last run, apart from those that look up newly defined
+    // symbols. Shared by canSkipProcessing and calcDirtyFiles so that both agree on what is dirty.
+    private fun changedInputs(dirtyFilesByCP: Set<File> = dirtyFilesByClasspath()): Set<File> = buildSet {
         addAll(modified)
         addAll(removed)
         addAll(dirtyFilesByCP)
-        // Files that called getSealedSubclasses are always dirty.
-        addAll(sealedMap.keys)
         addAll(noSourceFilesOfChangedClasses().flatMap { sourceToOutputsMap[it].orEmpty() })
         // Outputs under synthetic keys (aggregating, unassociated, or disappeared in the last run).
         syntheticKeys.forEach { addAll(sourceToOutputsMap[it].orEmpty()) }
     }
+
+    // The files from which calcDirtyFiles propagates dirtiness, apart from those that look up newly defined symbols.
+    // Once KSP processes, files that called getSealedSubclasses are always dirty. They don't prevent the early exit:
+    // they are only recorded for Origin.KOTLIN sealed classes, whose subclasses must live in the same module, so any
+    // new, edited, or deleted subclass appears in modified or removed.
+    private fun initialDirtyFiles(dirtyFilesByCP: Set<File>): Set<File> =
+        changedInputs(dirtyFilesByCP) + sealedMap.keys
 
     // Beware: no side-effects here; Caches should only be touched in updateCaches.
     fun calcDirtyFiles(ksFiles: List<KSFile>): Collection<KSFile> = closeFilesOnException {

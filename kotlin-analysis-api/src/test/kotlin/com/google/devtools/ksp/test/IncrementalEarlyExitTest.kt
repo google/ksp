@@ -178,14 +178,24 @@ class IncrementalEarlyExitTest {
     }
 
     @Test
-    fun `no early exit when a source asked for sealed subclasses`() {
+    fun `sealed subclasses only prevent the early exit if sources changed`() {
         build(mapOf(a to setOf(aGen)))
         FileToSymbolsMap(File(caches, "sealed")).apply {
             put(a.relativeTo(base), listOf(LookupSymbolWrapper("A", "p1")))
             flush()
         }
 
-        assertFalse(canExitEarly())
+        val other = src("p1/NewSubclass.kt")
+        assertTrue(canExitEarly())
+        assertTrue(canExitEarly(changed = listOf("p1.Unrelated")))
+        assertFalse(canExitEarly(modified = listOf(other)))
+        assertFalse(canExitEarly(removed = listOf(other)))
+        // Once KSP runs, files in sealedMap remain in the dirty set.
+        context(modified = listOf(other)).run {
+            val dirty = calcDirtyFiles(listOf(FakeKSFile(a), FakeKSFile(other))).map { it.filePath }.toSet()
+            closeFiles()
+            assertEquals(setOf(a.path, other.path), dirty)
+        }
     }
 
     @Test
