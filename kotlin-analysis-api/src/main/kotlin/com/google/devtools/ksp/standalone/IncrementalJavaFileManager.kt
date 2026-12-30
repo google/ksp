@@ -17,6 +17,7 @@ import org.jetbrains.kotlin.cli.jvm.compiler.computeDefaultRootModules
 import org.jetbrains.kotlin.cli.jvm.compiler.getJavaModuleRoots
 import org.jetbrains.kotlin.cli.jvm.index.JavaRoot
 import org.jetbrains.kotlin.cli.jvm.index.JvmDependenciesDynamicCompoundIndex
+import org.jetbrains.kotlin.cli.jvm.index.JvmDependenciesIndex
 import org.jetbrains.kotlin.cli.jvm.index.SingleJavaFileRootsIndex
 import org.jetbrains.kotlin.cli.jvm.modules.CliJavaModuleFinder
 import org.jetbrains.kotlin.cli.jvm.modules.JavaModuleGraph
@@ -28,6 +29,8 @@ import org.jetbrains.kotlin.config.LanguageVersionSettingsImpl
 class IncrementalJavaFileManager(
     val environment: KotlinCoreProjectEnvironment,
     val rootsIndex: JvmDependenciesDynamicCompoundIndex,
+    // The index in which classes are looked up. Backed by [rootsIndex].
+    private val classIndex: JvmDependenciesIndex = rootsIndex,
 ) {
     lateinit var packagePartProviders: List<JvmPackagePartProvider>
     val singleJavaFileRoots = mutableListOf<JavaRoot>()
@@ -95,7 +98,7 @@ class IncrementalJavaFileManager(
         )
 
         javaFileManager.initialize(
-            rootsIndex,
+            classIndex,
             packagePartProviders,
             SingleJavaFileRootsIndex(singleJavaFileRoots),
             true, null
@@ -144,7 +147,7 @@ class IncrementalJavaFileManager(
         }
 
         javaFileManager.initialize(
-            rootsIndex,
+            classIndex,
             packagePartProviders,
             SingleJavaFileRootsIndex(singleJavaFileRoots),
             true, null

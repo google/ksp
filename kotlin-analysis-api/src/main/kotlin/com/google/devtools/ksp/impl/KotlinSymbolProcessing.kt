@@ -21,9 +21,12 @@ package com.google.devtools.ksp.impl
 
 import com.google.devtools.ksp.ApiFeatures
 import com.google.devtools.ksp.common.AnyChanges
+import com.google.devtools.ksp.common.ClasspathReads
 import com.google.devtools.ksp.common.IntelliJManager
 import com.google.devtools.ksp.common.KSObjectCacheManager
 import com.google.devtools.ksp.common.KotlinCoreProjectEnvironmentManager
+import com.google.devtools.ksp.common.ReadTrackingJvmDependenciesIndex
+import com.google.devtools.ksp.common.ReadTrackingPackagePartProvider
 import com.google.devtools.ksp.common.impl.AAResolutionStrategy
 import com.google.devtools.ksp.common.impl.CodeGeneratorImpl
 import com.google.devtools.ksp.common.impl.JsPlatformInfoImpl
@@ -101,6 +104,7 @@ import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreProjectEnvironment
 import org.jetbrains.kotlin.cli.jvm.compiler.setupIdeaStandaloneExecution
 import org.jetbrains.kotlin.cli.jvm.index.JvmDependenciesDynamicCompoundIndex
+import org.jetbrains.kotlin.cli.jvm.index.JvmDependenciesIndex
 import org.jetbrains.kotlin.config.ApiVersion
 import org.jetbrains.kotlin.config.JvmTarget
 import org.jetbrains.kotlin.config.KotlinCompilerVersion
@@ -170,6 +174,7 @@ class KotlinSymbolProcessing(
     @OptIn(KaExperimentalApi::class, KaImplementationDetail::class, KaIdeApi::class)
     private fun createAASession(
         kotlinCoreProjectEnvironment: KotlinCoreProjectEnvironment,
+        classpathReads: ClasspathReads?,
     ): Pair<MockProject, List<KaModule>> {
         val project: MockProject = kotlinCoreProjectEnvironment.project
 
@@ -276,6 +281,7 @@ class KotlinSymbolProcessing(
             ktFiles,
             createPackagePartProvider,
             libraryRoots.map { it.file }.distinct(),
+            classpathReads,
         )
 
         CoreApplicationEnvironment.registerExtensionPoint(
@@ -306,7 +312,8 @@ class KotlinSymbolProcessing(
         kotlinCoreProjectEnvironment: KotlinCoreProjectEnvironment,
         ktFiles: List<KtFile>,
         packagePartProvider: (GlobalSearchScope) -> PackagePartProvider,
-        libraryRoots: List<VirtualFile> = emptyList(),
+        libraryRoots: List<VirtualFile>,
+        classpathReads: ClasspathReads?,
     ) {
         val project = kotlinCoreProjectEnvironment.project
         project.apply {
@@ -356,7 +363,13 @@ class KotlinSymbolProcessing(
 
             registerService(
                 KotlinPackagePartProviderFactory::class.java,
-                KotlinStaticPackagePartProviderFactory(packagePartProvider)
+                KotlinStaticPackagePartProviderFactory(
+                    if (classpathReads != null) {
+                        { scope -> ReadTrackingPackagePartProvider(packagePartProvider(scope), classpathReads) }
+                    } else {
+                        packagePartProvider
+                    }
+                )
             )
 
             registerService(
@@ -369,7 +382,13 @@ class KotlinSymbolProcessing(
 
             if (kspConfig is KSPJvmConfig) {
                 val rootsIndex = JvmDependenciesDynamicCompoundIndex(true)
-                val fileFinderFactory = CliVirtualFileFinderFactory(rootsIndex, false, null)
+                val kotlinClassIndex: JvmDependenciesIndex = classpathReads?.let {
+                    ReadTrackingJvmDependenciesIndex(rootsIndex, it, ignorePackageParts = true)
+                } ?: rootsIndex
+                val javaClassIndex: JvmDependenciesIndex = classpathReads?.let {
+                    ReadTrackingJvmDependenciesIndex(rootsIndex, it, ignorePackageParts = false)
+                } ?: rootsIndex
+                val fileFinderFactory = CliVirtualFileFinderFactory(kotlinClassIndex, false, null)
                 // VirtualFileFinderFactory, MetadataFinderFactory, and PackageIndex are already
                 // registered during project environment creation with separate indices, so we use
                 // replaceService to point them at our own custom rootsIndex. Replacing them here is
@@ -383,7 +402,11 @@ class KotlinSymbolProcessing(
                 replaceService(PackageIndex::class.java, JvmDependenciesPackageIndex(rootsIndex))
                 registerService(
                     IncrementalJavaFileManager::class.java,
-                    IncrementalJavaFileManager(kotlinCoreProjectEnvironment, rootsIndex)
+                    IncrementalJavaFileManager(
+                        kotlinCoreProjectEnvironment,
+                        rootsIndex,
+                        javaClassIndex
+                    )
                 )
             }
         }
@@ -517,6 +540,7 @@ class KotlinSymbolProcessing(
             kspConfig.modifiedSources,
             kspConfig.removedSources,
             kspConfig.changedClasses,
+            trackClasspathReads = kspConfig.incremental && kspConfig is KSPJvmConfig,
         )
         if (incrementalContext.tryEarlyExitIfClean(::listAllSourceFiles)) {
             return ExitCode.OK
@@ -527,7 +551,10 @@ class KotlinSymbolProcessing(
 
         KotlinCoreProjectEnvironmentManager.withKotlinCoreProjectEnvironment { kotlinCoreProjectEnvironment ->
             try {
-                val (project, modules) = createAASession(kotlinCoreProjectEnvironment)
+                val (project, modules) = createAASession(
+                    kotlinCoreProjectEnvironment,
+                    incrementalContext.classpathReads,
+                )
 
                 // Initializes it
                 KSPCoreEnvironment(project)
