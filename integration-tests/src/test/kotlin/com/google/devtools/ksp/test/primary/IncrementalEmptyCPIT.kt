@@ -27,12 +27,9 @@ class IncrementalEmptyCPIT(experimentalPsiResolution: Boolean) {
         fun data(): Collection<Boolean> = listOf(true, false)
     }
 
+    // Neither the sources nor the processor use MyTopProp1.
     private val prop2Dirty = listOf(
-        "l1/src/main/kotlin/p1/TopProp1.kt" to setOf(
-            "w: [ksp] p1/K1.kt",
-            "w: [ksp] p1/K2.kt",
-            "w: [ksp] p1/K3.kt",
-        ),
+        "l1/src/main/kotlin/p1/TopProp1.kt" to emptySet<String>(),
     )
 
     @Test
@@ -71,7 +68,7 @@ class IncrementalEmptyCPIT(experimentalPsiResolution: Boolean) {
 
     @Test
     fun testTypeChanges() {
-        // Type changes should result in re-processing of aggregating outputs, since such changes apply to the AST.
+        // Type changes should result in re-processing of aggregating outputs if the changed class was looked at.
         val gradleRunner = GradleRunner.create().withProjectDir(project.root)
 
         gradleRunner.withArguments("clean", "assemble").build().let { result ->
@@ -85,6 +82,19 @@ class IncrementalEmptyCPIT(experimentalPsiResolution: Boolean) {
                 val dirties = result.output.lines().filter { it.startsWith("w: [ksp]") }.toSet()
                 Assert.assertEquals(expectedDirties, dirties)
             }
+        }
+
+        // K1.kt uses L1. All aggregating outputs are re-processed, not only the one from K1.kt.
+        File(project.root, "l1/src/main/kotlin/p1/L1.kt").appendText("\n\nopen class L1Sibling\n")
+        gradleRunner.withArguments("assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:kspKotlin")?.outcome)
+            Assert.assertEquals(emptyList<String>(), result.output.lines().filter { it.startsWith("w: [ksp]") })
+        }
+        File(project.root, "l1/src/main/kotlin/p1/L1.kt").writeText("package p1\n\nopen class L1 {\n    val v = 1\n}\n")
+        gradleRunner.withArguments("assemble").build().let { result ->
+            Assert.assertEquals(TaskOutcome.SUCCESS, result.task(":workload:kspKotlin")?.outcome)
+            val dirties = result.output.lines().filter { it.startsWith("w: [ksp]") }.toSet()
+            Assert.assertEquals(setOf("w: [ksp] p1/K1.kt", "w: [ksp] p1/K2.kt", "w: [ksp] p1/K3.kt"), dirties)
         }
     }
 }

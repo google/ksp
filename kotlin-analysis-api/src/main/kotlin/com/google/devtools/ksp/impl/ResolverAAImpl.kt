@@ -168,6 +168,8 @@ class ResolverAAImpl(
             set(value) {
                 instance_prop.set(value)
             }
+        internal val instanceOrNull: ResolverAAImpl?
+            get() = instance_prop.get()
 
         private val ktModule_prop: ThreadLocal<KaSourceModule> = ThreadLocal()
         var ktModule: KaSourceModule
@@ -430,6 +432,8 @@ class ResolverAAImpl(
             if (name.asString() == "") {
                 return null
             }
+            // Known to be missing without being looked up if the package doesn't contain it.
+            incrementalContext.classpathReads?.recordMissingClass(name.asString())
             val parent = name.getQualifier()
             val simpleName = name.getShortName()
             val classId = ClassId(FqName(parent), Name.identifier(simpleName))
@@ -463,6 +467,7 @@ class ResolverAAImpl(
     @OptIn(KaExperimentalApi::class)
     @KspExperimental
     override fun getDeclarationsFromPackage(packageName: String): Sequence<KSDeclaration> {
+        incrementalContext.classpathReads?.recordPackage(packageName)
         return analyze {
             findPackage(FqName(packageName))?.packageScope?.declarations?.distinct()?.mapNotNull { symbol ->
                 when (symbol) {
@@ -521,6 +526,8 @@ class ResolverAAImpl(
         includeTopLevel: Boolean,
     ): Sequence<KSFunctionDeclaration> {
         val qualifier = name.getQualifier()
+        // Top-level functions are in file facades, whose names are unknown.
+        if (includeTopLevel) incrementalContext.classpathReads?.recordPackage(qualifier)
         val functionName = name.getShortName()
         val nonTopLevelResult = this.getClassDeclarationByName(qualifier)?.getDeclaredFunctions()
             ?.filter { it.simpleName.asString() == functionName } ?: emptySequence()
@@ -720,6 +727,8 @@ class ResolverAAImpl(
 
     override fun getPropertyDeclarationByName(name: KSName, includeTopLevel: Boolean): KSPropertyDeclaration? {
         val qualifier = name.getQualifier()
+        // Top-level properties are in file facades, whose names are unknown.
+        if (includeTopLevel) incrementalContext.classpathReads?.recordPackage(qualifier)
         val propertyName = name.getShortName()
         val nonTopLevelResult = this.getClassDeclarationByName(qualifier)?.getDeclaredProperties()
             ?.singleOrNull { it.simpleName.asString() == propertyName }
@@ -753,7 +762,12 @@ class ResolverAAImpl(
     override fun getSymbolsWithAnnotation(annotationName: String, inDepth: Boolean): Sequence<KSAnnotated> {
         val expandedIfAlias = analyze {
             val classId = ClassId.fromString(annotationName)
-            findTypeAlias(classId)?.expandedType?.symbol?.classId?.asFqNameString()
+            val alias = findTypeAlias(classId)
+            if (alias?.isFromLibrary == true) {
+                // It is unknown which file facade in the package has the type alias.
+                alias.classId?.packageFqName?.let { incrementalContext.classpathReads?.recordPackage(it.asString()) }
+            }
+            alias?.expandedType?.symbol?.classId?.asFqNameString()
         }
         val realAnnotationName = expandedIfAlias ?: annotationName
 

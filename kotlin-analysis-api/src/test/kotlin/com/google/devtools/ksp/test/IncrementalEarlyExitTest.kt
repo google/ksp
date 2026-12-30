@@ -18,11 +18,15 @@
 package com.google.devtools.ksp.test
 
 import com.google.devtools.ksp.IncrementalContextLoggingOptions
+import com.google.devtools.ksp.KspExperimental
+import com.google.devtools.ksp.common.ClasspathReads
 import com.google.devtools.ksp.common.FileToFilesMap
 import com.google.devtools.ksp.common.FileToSymbolsMap
 import com.google.devtools.ksp.common.LookupSymbolWrapper
 import com.google.devtools.ksp.common.NoSourceFile
+import com.google.devtools.ksp.common.ReadTrackingJvmDependenciesIndex
 import com.google.devtools.ksp.common.impl.KSNameImpl
+import com.google.devtools.ksp.getDeclaredProperties
 import com.google.devtools.ksp.impl.CommandLineKSPLogger
 import com.google.devtools.ksp.impl.DualLookupTracker
 import com.google.devtools.ksp.impl.IncrementalContextAA
@@ -42,10 +46,19 @@ import com.google.devtools.ksp.symbol.KSFile
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSVisitor
 import com.google.devtools.ksp.symbol.Origin
+import com.intellij.testFramework.LightVirtualFile
+import org.jetbrains.kotlin.cli.jvm.index.JavaFileExtension
+import org.jetbrains.kotlin.cli.jvm.index.JavaFileExtensions
+import org.jetbrains.kotlin.cli.jvm.index.JvmDependenciesDynamicCompoundIndex
+import org.jetbrains.kotlin.cli.jvm.index.JvmDependenciesIndex
 import org.jetbrains.kotlin.incremental.components.Position
 import org.jetbrains.kotlin.incremental.components.ScopeKind
+import org.jetbrains.kotlin.name.ClassId
+import org.jetbrains.kotlin.name.FqName
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -135,10 +148,10 @@ class IncrementalEarlyExitTest {
     @Test
     fun `no early exit when a changed class was looked up by a source`() {
         val j = src("p1/J.java")
-        build(mapOf(a to setOf(aGen)), sources = listOf(a, j)) { tracker ->
+        build(mapOf(a to setOf(aGen)), sources = listOf(a, j), recordLookups = { tracker ->
             tracker.classTracker.record(a.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "UsedClass")
             tracker.symbolTracker.record(j.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "UsedSymbol")
-        }
+        })
 
         assertFalse(canExitEarly(changed = listOf("p1.UsedClass")), "class lookup from a Kotlin file")
         assertFalse(canExitEarly(changed = listOf("p1.UsedSymbol")), "symbol lookup, as recorded for Java files")
@@ -150,12 +163,12 @@ class IncrementalEarlyExitTest {
         val j = src("p1/J.java")
         val kept = src("p1/Kept.kt")
         val removed = src("p1/Removed.kt")
-        build(mapOf(a to setOf(aGen)), sources = listOf(a, j, kept, removed)) { tracker ->
+        build(mapOf(a to setOf(aGen)), sources = listOf(a, j, kept, removed), recordLookups = { tracker ->
             tracker.classTracker.record(a.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "OldClass")
             tracker.symbolTracker.record(j.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "OldSymbol")
             tracker.classTracker.record(kept.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "StillUsed")
             tracker.classTracker.record(removed.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "RemovedClass")
-        }
+        })
         assertFalse(canExitEarly(changed = listOf("p1.OldClass")))
         assertFalse(canExitEarly(changed = listOf("p1.OldSymbol")))
         assertFalse(canExitEarly(changed = listOf("p1.RemovedClass")))
@@ -166,9 +179,10 @@ class IncrementalEarlyExitTest {
             modified = listOf(a, j),
             removed = listOf(unnormalizedRemoved),
             sources = listOf(a, j, kept),
-        ) { tracker ->
-            tracker.classTracker.record(a.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "NewClass")
-        }
+            recordLookups = { tracker ->
+                tracker.classTracker.record(a.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "NewClass")
+            },
+        )
 
         assertTrue(canExitEarly(changed = listOf("p1.OldClass")), "stale class lookup on modified Kotlin file")
         assertTrue(canExitEarly(changed = listOf("p1.OldSymbol")), "stale symbol lookup on modified Java file")
@@ -180,18 +194,18 @@ class IncrementalEarlyExitTest {
     @Test
     fun `exits early after a removed output stops referencing a classpath symbol`() {
         // `out` is a sibling of `base`, so `aGen` is stored under a `..` relative path and requires normalization.
-        build(mapOf(a to setOf(aGen)), sources = listOf(a, aGen)) { tracker ->
+        build(mapOf(a to setOf(aGen)), sources = listOf(a, aGen), recordLookups = { tracker ->
             tracker.classTracker.record(a.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "SourceDep")
             tracker.classTracker.record(aGen.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "GenClass")
             tracker.symbolTracker.record(aGen.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "GenSymbol")
-        }
+        })
         assertFalse(canExitEarly(changed = listOf("p1.GenClass")))
         assertFalse(canExitEarly(changed = listOf("p1.GenSymbol")))
 
         // Drop `aGen`; it is recorded under removedOutputsKey and purged on the next calcDirtyFiles run.
-        build(sourceToOutputs = emptyMap(), modified = listOf(a), sources = listOf(a)) { tracker ->
+        build(sourceToOutputs = emptyMap(), modified = listOf(a), sources = listOf(a), recordLookups = { tracker ->
             tracker.classTracker.record(a.path, Position.NO_POSITION, "p1", ScopeKind.PACKAGE, "SourceDep")
-        }
+        })
         build(sourceToOutputs = emptyMap(), sources = listOf(a))
 
         assertTrue(canExitEarly(changed = listOf("p1.GenClass")), "stale class lookup on removed sibling output")
@@ -208,15 +222,130 @@ class IncrementalEarlyExitTest {
     }
 
     @Test
-    fun `no early exit when the module has an aggregating output`() {
-        build(mapOf(File(base, ANY_CHANGES) to setOf(aGen)))
-        assertFalse(canExitEarly())
+    fun `an aggregating output only prevents the early exit if something read from the classpath changed`() {
+        build(mapOf(File(base, ANY_CHANGES) to setOf(aGen))) { it.recordReads() }
+        assertReadsPreventEarlyExit()
     }
 
     @Test
-    fun `no early exit when the module has an output without sources`() {
-        build(sourceToOutputs = emptyMap(), outputs = setOf(aGen)) // Dependencies(false)
-        assertFalse(canExitEarly())
+    fun `an output without sources only prevents the early exit if something read from the classpath changed`() {
+        build(sourceToOutputs = emptyMap(), outputs = setOf(aGen)) { it.recordReads() } // Dependencies(false)
+        assertReadsPreventEarlyExit()
+    }
+
+    private fun ClasspathReads.recordReads() {
+        recordClass("p2.Read")
+        recordMissingClass("p2.missing")
+        recordPackage("p3")
+    }
+
+    private fun assertReadsPreventEarlyExit() {
+        listOf("p2.Read", "p2.Read.Nested", "p2.Read\$Nested", "p2.missing", "p3.New", "p3.New.Nested").forEach {
+            assertFalse(canExitEarly(changed = listOf("p1.Unrelated", it)), it)
+        }
+        listOf("p2.Unrelated", "p2.Reader", "p2.missing.Unrelated", "p2", "p31.New").forEach {
+            assertTrue(canExitEarly(changed = listOf(it)), it)
+        }
+        assertTrue(canExitEarly())
+        File(caches, "classpathReads").delete()
+        assertFalse(canExitEarly(), "written by an older KSP that didn't record reads")
+    }
+
+    @Test
+    fun `reads of a run without aggregating outputs replace older ones`() {
+        build(mapOf(File(base, ANY_CHANGES) to setOf(aGen))) { it.recordReads() }
+        build(mapOf(a to setOf(aGen)), modified = listOf(a))
+        assertFalse(File(caches, "classpathReads").exists())
+    }
+
+    @Test
+    fun `classpathReads creates parent dirs, handles root package, and fails closed on corrupt files`() {
+        val nested = File(tmp, "nested${File.separator}dir${File.separator}classpathReads")
+        ClasspathReads(nested).apply {
+            recordClass("p2.Outer\$Inner")
+            store()
+        }
+        assertTrue(nested.isFile)
+        assertTrue(ClasspathReads(nested).areStoredReadsAffectedBy(listOf("p2.Outer.Inner")))
+        assertTrue(ClasspathReads(nested).areStoredReadsAffectedBy(listOf("p2.Outer\$Inner")))
+        assertFalse(ClasspathReads(nested).areStoredReadsAffectedBy(listOf("p2.Other")))
+
+        val root = File(tmp, "rootReads")
+        ClasspathReads(root).apply {
+            recordPackage("")
+            store()
+        }
+        assertFalse(ClasspathReads(root).areStoredReadsAffectedBy(emptyList()))
+        assertTrue(ClasspathReads(root).areStoredReadsAffectedBy(listOf("Root")))
+        assertTrue(ClasspathReads(root).areStoredReadsAffectedBy(listOf("Root\$Inner")))
+        assertTrue(ClasspathReads(root).areStoredReadsAffectedBy(listOf("p1.Other")))
+
+        build(mapOf(File(base, ANY_CHANGES) to setOf(aGen))) { it.recordReads() }
+        val file = File(caches, "classpathReads")
+        val validBytes = file.readBytes()
+        val validText = validBytes.decodeToString()
+        val readIdx = validText.indexOf("+p2.Read") + "+p2.Rea".length
+        assertEquals('d', validText[readIdx])
+        val flippedAscii = validBytes.copyOf().apply { this[readIdx] = 'e'.code.toByte() }
+        val flippedUtf8 = validBytes.copyOf().apply { this[readIdx] = 0xFF.toByte() }
+        val lastHexIdx = validText.trimEnd().lastIndex
+        val flippedCrc = validText.toCharArray().apply { this[lastHexIdx] = if (this[lastHexIdx] == '0') '1' else '0' }
+            .concatToString().toByteArray()
+        val invalidContents = mapOf(
+            "empty" to byteArrayOf(),
+            "legacy unversioned" to "+p2.Read\n".toByteArray(),
+            "wrong version" to "#ksp-classpath-reads-v0\n+p2.Read\n#end 0\n".toByteArray(),
+            "truncated without end sentinel" to validText.substringBeforeLast("#end ").toByteArray(),
+            "footer without checksum" to "${validText.substringBeforeLast("#end ")}#end\n".toByteArray(),
+            "flipped body byte" to flippedAscii,
+            "invalid utf-8 in body" to flippedUtf8,
+            "wrong checksum" to flippedCrc,
+            "trailing data after end sentinel" to "$validText+p2.Extra\n".toByteArray(),
+            "malformed entry" to "#ksp-classpath-reads-v1\nbad\n#end 0\n".toByteArray(),
+            "invalid header utf-8" to byteArrayOf(0x23, 0xFF.toByte(), 0xFE.toByte()),
+        )
+        invalidContents.forEach { (label, bytes) ->
+            file.writeBytes(bytes)
+            assertFalse(canExitEarly(), "$label with no changed classes must fail closed")
+            assertFalse(canExitEarly(changed = listOf("p2.Read")), "$label with changed read class must fail closed")
+            assertFalse(canExitEarly(changed = listOf("p1.Unrelated")), "$label with unrelated change must fail closed")
+        }
+        file.delete()
+        file.mkdir()
+        assertFalse(canExitEarly(), "directory instead of file must fail closed")
+    }
+
+    @Test
+    fun `classpath read tracking is skipped and fails closed when disabled`() {
+        context(incremental = false, trackClasspathReads = true).run {
+            assertNull(classpathReads)
+            closeFiles()
+        }
+        context(incremental = true, trackClasspathReads = false).run {
+            assertNull(classpathReads)
+            closeFiles()
+        }
+
+        build(mapOf(File(base, ANY_CHANGES) to setOf(aGen))) { it.recordReads() }
+        val file = File(caches, "classpathReads")
+        assertTrue(file.isFile)
+        assertTrue(canExitEarly(trackClasspathReads = true))
+        assertFalse(canExitEarly(trackClasspathReads = false), "stale file must not enable early exit when tracking is off")
+        assertFalse(canExitEarly(changed = listOf("p1.Unrelated"), trackClasspathReads = false))
+
+        build(mapOf(File(base, ANY_CHANGES) to setOf(aGen)), modified = listOf(a), trackClasspathReads = false)
+        assertFalse(file.exists(), "stale classpathReads must be removed when tracking is off")
+
+        build(mapOf(a to setOf(aGen)), modified = listOf(a), trackClasspathReads = false)
+        assertTrue(canExitEarly(trackClasspathReads = false), "isolating outputs still exit early when tracking is off")
+
+        caches.deleteRecursively()
+        val agg = processor { _, cg -> cg.createNewFile(Dependencies(true), "p1", "Agg").close() }
+        assertEquals(
+            KotlinSymbolProcessing.ExitCode.OK,
+            KotlinSymbolProcessing(config(incremental = false), listOf(agg), CommandLineKSPLogger()).execute(),
+        )
+        assertFalse(file.exists(), "non-incremental runs must not write classpathReads")
     }
 
     @Test
@@ -258,6 +387,69 @@ class IncrementalEarlyExitTest {
         build(sourceToOutputs = emptyMap(), modified = listOf(a)) // A.kt no longer generates AGen.kt.
 
         assertFalse(canExitEarly())
+    }
+
+    @Test
+    fun `dropped aggregating output and its round-2 child are pruned and not restored`() {
+        val aGen2 = gen("p1/AGen2.kt")
+        val aGen2Backup = File(caches, "backups/kotlin/p1/AGen2.kt")
+        // Build 1: aggregating AGen.kt generates AGen2.kt in round 2; both are backed up.
+        build(mapOf(File(base, ANY_CHANGES) to setOf(aGen), aGen to setOf(aGen2)))
+
+        // Build 2: A.kt changes and nothing is generated, so both outputs are dropped and their backups deleted.
+        build(sourceToOutputs = emptyMap(), modified = listOf(a))
+        assertFalse(aGenBackup.exists())
+        assertFalse(aGen2Backup.exists())
+        assertFalse(canExitEarly(), "next run must process once to purge removedOutputsKey")
+
+        // Build 3: the next run processes once to purge the removed outputs; after that, an unrelated change exits
+        // early without restoring them.
+        build(sourceToOutputs = emptyMap())
+        out.deleteRecursively()
+        assertTrue(canExitEarly(changed = listOf("p1.Unrelated")))
+        assertFalse(aGen.exists())
+        assertFalse(aGen2.exists())
+    }
+
+    @Test
+    fun `dropping an output also associated with a clean NoSourceFile prunes it cleanly`() {
+        val noSource = File(NoSourceFile(base, "p1.L4").filePath)
+        // Build 1: AGen.kt is generated from A.kt and from the library class p1.L4.
+        build(mapOf(a to setOf(aGen), noSource to setOf(aGen)))
+
+        // Build 2: A.kt changes and AGen.kt isn't generated, so it's dropped, also from the clean p1.L4, and its
+        // backup deleted.
+        build(sourceToOutputs = emptyMap(), modified = listOf(a))
+        assertFalse(aGenBackup.exists())
+
+        // Build 3: processes once to purge the removed output; after that, an unrelated change exits early without
+        // restoring it.
+        build(sourceToOutputs = emptyMap())
+        out.deleteRecursively()
+        assertTrue(canExitEarly(changed = listOf("p1.Unrelated")))
+        assertFalse(aGen.exists())
+    }
+
+    @Test
+    fun `dropping an output associated with a changed NoSourceFile does not restore it`() {
+        val noSource = File(NoSourceFile(base, "p1.L4").filePath)
+        // Build 1: AGen.kt is generated only from the library class p1.L4.
+        build(mapOf(noSource to setOf(aGen)))
+
+        // Build 2: the outputs are cleaned, as the Gradle plugin does before processing. p1.L4 changes and AGen.kt
+        // isn't generated, so it's dropped instead of restored, and its backup deleted.
+        out.deleteRecursively()
+        build(sourceToOutputs = emptyMap(), changed = listOf("p1.L4"))
+        assertFalse(aGen.exists())
+        assertFalse(aGenBackup.exists())
+        assertFalse(canExitEarly(), "next run must process once to purge removedOutputsKey")
+
+        // Build 3: processes once to purge the removed output; after that, an unrelated change exits early without
+        // restoring it.
+        build(sourceToOutputs = emptyMap())
+        out.deleteRecursively()
+        assertTrue(canExitEarly(changed = listOf("p1.Unrelated")))
+        assertFalse(aGen.exists())
     }
 
     @Test
@@ -340,7 +532,7 @@ class IncrementalEarlyExitTest {
     }
 
     @Test
-    fun `KSP runs the processors again when there are outputs without sources`() {
+    fun `KSP runs the processors again when there are outputs without sources and reads are unknown`() {
         var created = 0
         val processor = processor { _, codeGenerator ->
             codeGenerator.createNewFile(Dependencies(false), "p1", "Gen").use { it.write("gen".toByteArray()) }
@@ -348,6 +540,7 @@ class IncrementalEarlyExitTest {
         val counting = SymbolProcessorProvider { created++; processor.create(it) }
         runKsp(counting)
         out.deleteRecursively()
+        File(caches, "classpathReads").delete()
 
         runKsp(counting, changed = listOf("other.Unrelated"))
 
@@ -426,6 +619,239 @@ class IncrementalEarlyExitTest {
         assertFalse(processes(resolves, changed = listOf("java.util.concurrent.Executors"), libraries = libs))
     }
 
+    /** Runs [read] in a processor with an aggregating output, and checks which changes make KSP process again. */
+    private fun assertAggregatingReads(
+        affecting: List<String>,
+        unrelated: List<String>,
+        log: Boolean = false,
+        read: (Resolver) -> Unit,
+    ) {
+        val aggregating = processor { resolver, codeGenerator ->
+            read(resolver)
+            // Associates A.kt, so that it is reprocessed whenever KSP processes.
+            val files = resolver.getAllFiles().toList().toTypedArray()
+            codeGenerator.createNewFile(Dependencies(true, *files), "p1", "Agg").use { it.write("gen".toByteArray()) }
+        }
+        val libs = listOf(STDLIB_JAR)
+        runKsp(aggregating, libraries = libs, log = log)
+        unrelated.forEach { assertFalse(processes(aggregating, listOf(it), libs), "$it is unrelated") }
+        affecting.forEach { assertTrue(processes(aggregating, listOf(it), libs), "$it was read") }
+    }
+
+    @Test
+    fun `aggregating outputs depend on library classes reached from sources`() {
+        a.writeText("package p1\nclass A : kotlin.collections.AbstractMutableList<Int>()\n")
+        assertAggregatingReads(
+            log = true,
+            affecting = listOf(
+                "kotlin.collections.AbstractMutableList", // Named in the source.
+                "java.util.AbstractList", // Its supertype, a Java class that no source mentions.
+                "java.util.AbstractList.Itr", // Nested in a class that was read.
+            ),
+            // The facades are in packages with classes that were read, but no top-level callable is used.
+            unrelated = listOf(
+                "kotlin.text.Regex",
+                "kotlin.collections.ArrayDeque",
+                "kotlin.collections.TypeAliasesKt",
+                "kotlin.TypeAliasesKt",
+                "p1.Unrelated"
+            ),
+        ) { resolver ->
+            val a = resolver.getAllFiles().single { it.fileName == "A.kt" }.declarations.filterIsInstance<KSClassDeclaration>().single()
+            assertTrue(a.getAllFunctions().any { it.simpleName.asString() == "add" })
+        }
+        val lookupGraph = File(File(caches, "logs"), "kspLookupGraph.log")
+        assertTrue(lookupGraph.isFile, "expected $lookupGraph to be written")
+        val lines = lookupGraph.readLines()
+        assertTrue(lines.isNotEmpty(), "expected lookup graph entries in $lookupGraph")
+        assertTrue(
+            lines.none { it.substringBefore(" -> ").endsWith(".class") },
+            "compiled library files must not be recorded: $lines",
+        )
+    }
+
+    @Test
+    fun `a class is read even if its name looks like the facade of a package part`() {
+        val index = object : JvmDependenciesIndex by JvmDependenciesDynamicCompoundIndex(true) {
+            override fun findClassVirtualFiles(classId: ClassId, acceptedExtensions: JavaFileExtensions) =
+                listOf(LightVirtualFile("Foo.class"))
+        }
+        val reads = ClasspathReads(File(tmp, "reads"))
+        reads.recordPackageParts(listOf("p2/Foo__BarKt")) // From Foo__Bar.kt, not a part of a multifile facade.
+        ReadTrackingJvmDependenciesIndex(index, reads, ignorePackageParts = true).run {
+            listOf("Foo", "Foo__BarKt").forEach {
+                findClassVirtualFiles(ClassId.topLevel(FqName("p2.$it")), JavaFileExtensions(JavaFileExtension.CLASS))
+            }
+        }
+        reads.store()
+        assertTrue(reads.areStoredReadsAffectedBy(listOf("p2.Foo")))
+        assertFalse(reads.areStoredReadsAffectedBy(listOf("p2.Foo__BarKt")))
+    }
+
+    @Test
+    fun `aggregating outputs depend on library classes used by Java sources`() {
+        src("p1/J.java").writeText(
+            "package p1; import kotlin.text.*; import java.util.*;" +
+                " class J { Regex star; kotlin.ranges.IntRange qualified; NewClass missing; Map.Entry<J, J> nested; }"
+        )
+        assertAggregatingReads(
+            affecting = listOf(
+                "kotlin.text.Regex", "kotlin.ranges.IntRange", "java.util.Map.Entry",
+                "kotlin.text.package-info", "java.util.package-info",
+                "p1.NewClass", "kotlin.text.NewClass", "java.util.NewClass",
+            ),
+            unrelated = listOf("kotlin.time.Duration", "kotlin.time.package-info", "kotlin.text.OtherNewClass"),
+        ) { resolver ->
+            val j = resolver.getAllFiles().single { it.fileName == "J.java" }
+            val types = j.declarations.filterIsInstance<KSClassDeclaration>().single().getDeclaredProperties()
+                .associate { it.simpleName.asString() to it.type.resolve().isError }
+            assertEquals(mapOf("star" to false, "qualified" to false, "missing" to true, "nested" to false), types)
+        }
+    }
+
+    @Test
+    fun `aggregating outputs depend on library type aliases and top-level functions used by sources`() {
+        a.writeText("package p1\nval x: kotlin.text.Appendable? = null\nval y = lazy { 1 }\n")
+        assertAggregatingReads(
+            affecting = listOf("kotlin.text.StringsKt", "java.lang.Appendable", "kotlin.LazyKt"),
+            unrelated = listOf("kotlin.collections.TypeAliasesKt", "kotlin.io.ConstantsKt"),
+        ) { resolver ->
+            val types = resolver.getAllFiles().single().declarations.filterIsInstance<KSPropertyDeclaration>()
+                .map { it.type.resolve().declaration.qualifiedName!!.asString() }
+            assertEquals(listOf("kotlin.text.Appendable", "kotlin.Lazy"), types.toList())
+        }
+    }
+
+    @Test
+    fun `aggregating outputs depend on missing fully-qualified library classes in Kotlin sources`() {
+        a.writeText(
+            "package p1\nclass Fq { val x: kotlin.text.NewClass? = null; val y: List<kotlin.text.NewArg>? = null }\n"
+        )
+        assertAggregatingReads(
+            affecting = listOf("kotlin.text.NewClass", "kotlin.text.NewArg"),
+            unrelated = listOf("kotlin.text.OtherNewClass"),
+        ) { resolver ->
+            val props = resolver.getAllFiles().single().declarations.filterIsInstance<KSClassDeclaration>().single()
+                .getDeclaredProperties().associateBy { it.simpleName.asString() }
+            assertTrue(props.getValue("x").type.resolve().isError)
+            assertFalse(props.getValue("y").type.resolve().isError)
+        }
+    }
+
+    @Test
+    fun `aggregating outputs depend on library type aliases without touching declaration and on alias annotations`() {
+        a.writeText("package p1\nval x: List<kotlin.text.Appendable>? = null\n")
+        assertAggregatingReads(
+            affecting = listOf("kotlin.text.StringsKt"),
+            unrelated = listOf("kotlin.collections.TypeAliasesKt", "kotlin.io.ConstantsKt"),
+        ) { resolver ->
+            val prop = resolver.getAllFiles().single().declarations.filterIsInstance<KSPropertyDeclaration>().single()
+            assertFalse(prop.type.resolve().isError)
+        }
+
+        caches.deleteRecursively()
+        out.deleteRecursively()
+        a.writeText("package p1\n@kotlin.Throws(Exception::class)\nfun f() {}\n")
+        assertAggregatingReads(
+            affecting = listOf("kotlin.TypeAliasesKt"),
+            unrelated = listOf("java.util.concurrent.Executors", "p2.Unrelated"),
+        ) { resolver ->
+            assertTrue(resolver.getSymbolsWithAnnotation("kotlin.jvm.Throws").any())
+        }
+    }
+
+    @Test
+    fun `classpathReads omits entries subsumed by stored classes or packages`() {
+        val file = File(tmp, "subsumedReads")
+        ClasspathReads(file).apply {
+            recordPackage("p")
+            recordClass("p.Foo")
+            recordClass("p.Foo.Bar")
+            recordClass("p2.Used")
+            recordMissingClass("p")
+            recordMissingClass("p.Foo")
+            recordMissingClass("p.Baz")
+            recordMissingClass("p2.Used")
+            recordMissingClass("p2.Missing")
+            recordMissingClass("p2")
+            store()
+        }
+        val body = file.readLines().filterNot { it.startsWith("#") }.toSet()
+        assertEquals(setOf("+p", "+p2.Used", "-p2.Missing", "-p2"), body)
+        val loaded = ClasspathReads(file)
+        assertTrue(loaded.areStoredReadsAffectedBy(listOf("p.Foo")))
+        assertTrue(loaded.areStoredReadsAffectedBy(listOf("p.Baz")))
+        assertTrue(loaded.areStoredReadsAffectedBy(listOf("p2.Used")))
+        assertTrue(loaded.areStoredReadsAffectedBy(listOf("p2.Missing")))
+        assertTrue(loaded.areStoredReadsAffectedBy(listOf("p2")))
+        assertFalse(loaded.areStoredReadsAffectedBy(listOf("p2.Other")))
+        assertFalse(loaded.areStoredReadsAffectedBy(listOf("p3.Foo")))
+
+        val rootFile = File(tmp, "subsumedRootReads")
+        ClasspathReads(rootFile).apply {
+            recordPackage("")
+            recordClass("p.Foo")
+            recordMissingClass("p.Missing")
+            store()
+        }
+        assertEquals(setOf("+"), rootFile.readLines().filterNot { it.startsWith("#") }.toSet())
+    }
+
+    @Test
+    fun `aggregating outputs depend on classes asked for by name, even if they are missing`() =
+        assertAggregatingReads(
+            affecting = listOf("kotlin.text.Regex", "kotlin.text.NewClass", "lib.Outer", "lib.Outer.Missing"),
+            unrelated = listOf("kotlin.text.StringBuilder", "lib.Other"),
+        ) { resolver ->
+            fun find(name: String) = resolver.getClassDeclarationByName(KSNameImpl.getCached(name))
+            assertNotNull(find("kotlin.text.Regex"))
+            assertNull(find("kotlin.text.NewClass"))
+            assertNull(find("lib.Outer.Missing"))
+        }
+
+    @OptIn(KspExperimental::class)
+    @Test
+    fun `aggregating outputs depend on packages listed by processors, even if they are empty`() =
+        assertAggregatingReads(
+            affecting = listOf("kotlin.time.NewClass", "hint.NewKt"),
+            unrelated = listOf("kotlin.text.NewClass", "hint2.NewKt"),
+        ) { resolver ->
+            assertTrue(resolver.getDeclarationsFromPackage("kotlin.time").iterator().hasNext())
+            assertFalse(resolver.getDeclarationsFromPackage("hint").iterator().hasNext())
+        }
+
+    @Test
+    fun `aggregating outputs depend on top-level library callables asked for by name`() =
+        assertAggregatingReads(
+            affecting = listOf("kotlin.io.ConstantsKt", "kotlin.collections.CollectionsKt", "hint.NewKt"),
+            unrelated = listOf("kotlin.text.Regex"),
+        ) { resolver ->
+            fun name(name: String) = KSNameImpl.getCached(name)
+            assertNotNull(resolver.getPropertyDeclarationByName(name("kotlin.io.DEFAULT_BUFFER_SIZE"), true))
+            assertTrue(resolver.getFunctionDeclarationsByName(name("kotlin.collections.listOf"), true).any())
+            assertFalse(resolver.getFunctionDeclarationsByName(name("hint.missing"), true).any())
+        }
+
+    @Test
+    fun `aggregating outputs record only the resolved alias package in getSymbolsWithAnnotation`() {
+        assertAggregatingReads(
+            affecting = listOf("kotlin.text.TypeAliasesKt", "kotlin.text.NewKt"),
+            unrelated = listOf("kotlin.time.NewKt"),
+        ) { resolver ->
+            assertFalse(resolver.getSymbolsWithAnnotation("kotlin/text/Appendable").any())
+        }
+        // Dotted names are not resolved as packaged ClassIds by ClassId.fromString (pre-existing);
+        // verify they do not spuriously record the root package.
+        caches.deleteRecursively()
+        out.deleteRecursively()
+        assertAggregatingReads(
+            affecting = emptyList(),
+            unrelated = listOf("kotlin.time.NewKt"),
+        ) { resolver ->
+            assertFalse(resolver.getSymbolsWithAnnotation("kotlin.text.Appendable").any())
+        }
+    }
+
     private fun src(path: String) = File(base, "src/main/kotlin/$path").apply {
         parentFile.mkdirs()
         writeText(if (extension == "java") "package p1; class $nameWithoutExtension {}" else "package p1")
@@ -441,6 +867,7 @@ class IncrementalEarlyExitTest {
         removed: List<File> = emptyList(),
         changed: List<String> = emptyList(),
         incremental: Boolean = true,
+        trackClasspathReads: Boolean = incremental,
         tracker: DualLookupTracker = DualLookupTracker(),
     ) = IncrementalContextAA(
         isIncremental = incremental,
@@ -453,6 +880,7 @@ class IncrementalEarlyExitTest {
         knownModified = modified,
         knownRemoved = removed,
         changedClasses = changed,
+        trackClasspathReads = trackClasspathReads,
     )
 
     /** Runs a full incremental build in which [outputs] were generated from the sources in [sourceToOutputs]. */
@@ -461,13 +889,23 @@ class IncrementalEarlyExitTest {
         outputs: Set<File> = sourceToOutputs.values.flatten().toSet(),
         modified: List<File> = emptyList(),
         removed: List<File> = emptyList(),
+        changed: List<String> = emptyList(),
         sources: List<File> = listOf(a),
+        trackClasspathReads: Boolean = true,
         recordLookups: (DualLookupTracker) -> Unit = {},
+        recordReads: (ClasspathReads) -> Unit = {},
     ) {
         val tracker = DualLookupTracker()
-        context(modified = modified, removed = removed, tracker = tracker).run {
+        context(
+            modified = modified,
+            removed = removed,
+            changed = changed,
+            trackClasspathReads = trackClasspathReads,
+            tracker = tracker,
+        ).run {
             val dirty = calcDirtyFiles(sources.map(::FakeKSFile))
             recordLookups(tracker)
+            classpathReads?.let(recordReads)
             val relative = sourceToOutputs.entries.associate { (src, outs) ->
                 src.relativeTo(base) to outs.map { it.relativeTo(base) }.toSet()
             }
@@ -481,8 +919,9 @@ class IncrementalEarlyExitTest {
         removed: List<File> = emptyList(),
         changed: List<String> = emptyList(),
         incremental: Boolean = true,
+        trackClasspathReads: Boolean = incremental,
     ): Boolean {
-        val context = context(modified, removed, changed, incremental)
+        val context = context(modified, removed, changed, incremental, trackClasspathReads)
         return context.tryEarlyExitIfClean { emptyList() }.also { exited ->
             if (!exited) context.closeFiles()
         }
@@ -538,6 +977,7 @@ class IncrementalEarlyExitTest {
         changed: List<String> = emptyList(),
         log: Boolean = false,
         libraries: List<File> = emptyList(),
+        incremental: Boolean = true,
     ): KSPJvmConfig {
         val srcRoot = a.parentFile.parentFile
         return KSPJvmConfig.Builder().apply {
@@ -558,7 +998,7 @@ class IncrementalEarlyExitTest {
             kotlinOutputDir = File(out, "kotlin")
             resourceOutputDir = File(out, "resources")
             cachesDir = caches
-            incremental = true
+            this.incremental = incremental
             incrementalLog = log
             modifiedSources = emptyList()
             removedSources = emptyList()

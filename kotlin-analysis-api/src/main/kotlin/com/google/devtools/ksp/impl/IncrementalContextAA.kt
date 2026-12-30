@@ -41,6 +41,7 @@ import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSNode
 import com.google.devtools.ksp.symbol.Origin
 import com.intellij.psi.PsiJavaFile
+import com.intellij.psi.impl.compiled.ClsFileImpl
 import com.intellij.util.containers.MultiMap
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaSession
@@ -50,6 +51,7 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaJavaFieldSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolOrigin
+import org.jetbrains.kotlin.analysis.api.symbols.KaTypeAliasSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.markers.KaDeclarationContainerSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.typeParameters
 import org.jetbrains.kotlin.analysis.api.types.KaCapturedType
@@ -88,6 +90,7 @@ class IncrementalContextAA(
     knownModified: List<File>,
     knownRemoved: List<File>,
     changedClasses: List<String>,
+    trackClasspathReads: Boolean = false,
 ) : IncrementalContextBase(
     anyChangesWildcard,
     loggingOptions,
@@ -97,6 +100,7 @@ class IncrementalContextAA(
     knownModified,
     knownRemoved,
     changedClasses,
+    isIncremental && trackClasspathReads,
 ) {
     private val PATH_CONVERTER = RelativeFileToPathConverter(baseDir)
     private val icContext = IncrementalCompilationContext(PATH_CONVERTER, PATH_CONVERTER, true)
@@ -205,7 +209,7 @@ class IncrementalContextAA(
         if (!isIncremental)
             return
 
-        val file = (context?.containingFile as? KSFileJavaImpl)?.psi ?: return
+        val file = (context?.containingFile as? KSFileJavaImpl)?.psi?.takeIf { it !is ClsFileImpl } ?: return
 
         recordWithArgs(type, file)
     }
@@ -289,7 +293,7 @@ class IncrementalContextAA(
         if (!isIncremental)
             return
 
-        val file = (declaration.containingFile as? KSFileJavaImpl)?.psi ?: return
+        val file = (declaration.containingFile as? KSFileJavaImpl)?.psi?.takeIf { it !is ClsFileImpl } ?: return
 
         val symbol = when (declaration) {
             is KSPropertyDeclarationJavaImpl -> declaration.ktJavaFieldSymbol
@@ -324,7 +328,7 @@ class IncrementalContextAA(
     }
 
     private val KaSymbol.psiJavaFile: PsiJavaFile?
-        get() = psi?.containingFile as? PsiJavaFile
+        get() = (psi?.containingFile as? PsiJavaFile)?.takeIf { it !is ClsFileImpl }
 
     private val KaType.psiJavaFiles: List<PsiJavaFile>
         get() {
@@ -470,8 +474,16 @@ class IncrementalContextAA(
         analyze {
             for ((lookupSymbol, files) in entries) {
                 val name = Name.identifierIfValid(lookupSymbol.name) ?: continue
-                val classNames = findTopLevelCallables(FqName(lookupSymbol.scope), name)
+                val scopeFqName = FqName(lookupSymbol.scope)
+                val classNames = findTopLevelCallables(scopeFqName, name)
                     .mapNotNullTo(mutableSetOf()) { libraryJvmClassName(it) }
+                if (classpathReads != null) {
+                    findTypeAlias(ClassId(scopeFqName, name))?.let { alias ->
+                        if (alias.isFromLibrary) {
+                            classpathReads.recordPackage(lookupSymbol.scope)
+                        }
+                    }
+                }
                 for (filePath in files) {
                     for (className in classNames) {
                         recordSourceClassLookup(filePath, className)
@@ -548,8 +560,21 @@ internal fun ClassId.toLookupScopeAndName(): Pair<String, String> =
     (outerClassId?.asFqNameString() ?: packageFqName.asString()).normalizeLookupScope() to shortClassName.asString()
 
 internal fun recordGetSealedSubclasses(classDeclaration: KSClassDeclaration) {
-    if (classDeclaration.origin == Origin.KOTLIN) {
-        ResolverAAImpl.instance.incrementalContext.recordGetSealedSubclasses(classDeclaration)
+    val incrementalContext = ResolverAAImpl.instance.incrementalContext
+    when (classDeclaration.origin) {
+        Origin.KOTLIN -> incrementalContext.recordGetSealedSubclasses(classDeclaration)
+        // A new subclass is a new class in the same package. The sealed class itself doesn't necessarily change.
+        Origin.KOTLIN_LIB, Origin.JAVA_LIB ->
+            incrementalContext.classpathReads?.recordPackage(classDeclaration.packageName.asString())
+        else -> {}
+    }
+}
+
+internal fun recordLibraryTypeAliasRead(symbol: KaTypeAliasSymbol) {
+    if (symbol.isFromLibrary) {
+        symbol.classId?.packageFqName?.let {
+            ResolverAAImpl.instanceOrNull?.incrementalContext?.classpathReads?.recordPackage(it.asString())
+        }
     }
 }
 

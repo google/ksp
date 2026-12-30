@@ -32,7 +32,8 @@ import java.io.File
  * Incremental runs of `:workload:kspKotlin` with nothing to process: KSP exits early, and the Gradle plugin neither
  * loads the processors nor deletes the outputs.
  *
- * The processor's outputs are isolating; otherwise KSP would process on every classpath change.
+ * The processor's outputs are isolating; on incremental JVM builds, aggregating outputs can also exit early when a
+ * classpath change does not affect any recorded classpath read.
  */
 class IncrementalEarlyExitIT {
     @Rule

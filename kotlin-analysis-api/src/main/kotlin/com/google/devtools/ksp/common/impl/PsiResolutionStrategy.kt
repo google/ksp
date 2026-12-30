@@ -23,6 +23,7 @@ import com.google.devtools.ksp.buildApiFeatures
 import com.google.devtools.ksp.common.visitor.CollectAnnotatedSymbolsPsiVisitor
 import com.google.devtools.ksp.containingFile
 import com.google.devtools.ksp.impl.FileCache
+import com.google.devtools.ksp.impl.recordLibraryTypeAliasRead
 import com.google.devtools.ksp.impl.symbol.kotlin.KSClassDeclarationImpl
 import com.google.devtools.ksp.impl.symbol.kotlin.KSFileImpl
 import com.google.devtools.ksp.impl.symbol.kotlin.KSFunctionDeclarationImpl
@@ -398,6 +399,7 @@ class PsiResolutionStrategy(
                     }
 
                     is KaTypeAliasSymbol -> {
+                        recordLibraryTypeAliasRead(symbol)
                         // The symbol is a type alias. Fall back to expensive resolution
                         symbol.expandedType.fullyExpandedType.symbol?.classId
                     }
@@ -427,7 +429,10 @@ class PsiResolutionStrategy(
                 ?.containingDeclaration
             when (declaration) {
                 is KaClassSymbol -> declaration.classId
-                is KaTypeAliasSymbol -> declaration.expandedType.fullyExpandedType.symbol?.classId
+                is KaTypeAliasSymbol -> {
+                    recordLibraryTypeAliasRead(declaration)
+                    declaration.expandedType.fullyExpandedType.symbol?.classId
+                }
                 else -> null
             }
         }

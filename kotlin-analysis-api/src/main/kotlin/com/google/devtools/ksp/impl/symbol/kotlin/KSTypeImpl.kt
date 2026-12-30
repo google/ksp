@@ -17,10 +17,12 @@
 
 package com.google.devtools.ksp.impl.symbol.kotlin
 
+import com.google.devtools.ksp.common.ClasspathReads
 import com.google.devtools.ksp.common.IdKey
 import com.google.devtools.ksp.common.KSObjectCache
 import com.google.devtools.ksp.common.errorTypeOnInconsistentArguments
 import com.google.devtools.ksp.impl.ResolverAAImpl
+import com.google.devtools.ksp.impl.isFromLibrary
 import com.google.devtools.ksp.impl.recordLookupWithSupertypes
 import com.google.devtools.ksp.impl.symbol.kotlin.resolved.KSAnnotationResolvedImpl
 import com.google.devtools.ksp.impl.symbol.kotlin.resolved.KSTypeArgumentResolvedImpl
@@ -36,6 +38,12 @@ import org.jetbrains.kotlin.analysis.api.symbols.*
 import org.jetbrains.kotlin.analysis.api.types.*
 
 class KSTypeImpl private constructor(internal val type: KaType) : KSType {
+    init {
+        ResolverAAImpl.instanceOrNull?.incrementalContext?.classpathReads?.let { reads ->
+            recordClasspathReads(type, reads)
+        }
+    }
+
     companion object : KSObjectCache<IdKey<KaType>, KSTypeImpl>() {
         fun getCached(type: KaType): KSTypeImpl = cache.getOrPut(IdKey(type)) {
             KSTypeImpl(type)
@@ -187,3 +195,51 @@ class KSTypeImpl private constructor(internal val type: KaType) : KSType {
 }
 
 internal fun KaType.fullyExpand(): KaType = analyze { fullyExpandedType }
+
+@OptIn(KaExperimentalApi::class)
+private fun recordClasspathReads(root: KaType, reads: ClasspathReads) {
+    val visited = HashSet<KaType>()
+    analyze {
+        fun recordAlias(symbol: KaTypeAliasSymbol?) {
+            if (symbol != null && symbol.isFromLibrary) {
+                symbol.classId?.packageFqName?.let { reads.recordPackage(it.asString()) }
+            }
+        }
+        fun visit(type: KaType) {
+            if (!visited.add(type)) return
+            type.abbreviation?.let(::visit)
+            if (type is KaFunctionType) {
+                recordAlias(type.abbreviatedSymbol())
+            }
+            when (type) {
+                is KaClassErrorType -> {
+                    // FirJavaFacade.hasTopLevelClassOf can prune a missing fully-qualified class before the index is
+                    // queried.
+                    val name = type.qualifiers.joinToString(".") { it.name.asString() }
+                    if (name.isNotEmpty()) reads.recordMissingClass(name)
+                    type.qualifiers.forEach { q -> q.typeArguments.forEach { it.type?.let(::visit) } }
+                }
+                is KaClassType -> {
+                    recordAlias(type.symbol as? KaTypeAliasSymbol)
+                    // KSClassDeclarationImpl.asStarProjectedType can build a class type whose argument count
+                    // doesn't match what UsualClassTypeQualifierBuilder expects; avoid failing eagerly in init.
+                    val args = try {
+                        type.typeArguments
+                    } catch (_: IllegalStateException) {
+                        return
+                    }
+                    args.forEach { it.type?.let(::visit) }
+                }
+                is KaFlexibleType -> {
+                    visit(type.lowerBound)
+                    visit(type.upperBound)
+                }
+                is KaIntersectionType -> type.conjuncts.forEach(::visit)
+                is KaCapturedType -> type.projection.type?.let(::visit)
+                is KaDefinitelyNotNullType -> visit(type.original)
+                else -> {}
+            }
+        }
+        visit(root)
+    }
+}
