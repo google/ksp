@@ -164,9 +164,10 @@ class KSTypeImpl private constructor(internal val type: KaType) : KSType {
 
     override val isMarkedNullable: Boolean = analyze { type.isMarkedNullable }
 
-    override val isError: Boolean
-        // TODO: non exist type returns KtNonErrorClassType, check upstream for KtClassErrorType usage.
-        get() = type is KaErrorType || type.classifierSymbol() == null
+    // TODO: non exist type returns KtNonErrorClassType, check upstream for KtClassErrorType usage.
+    override val isError: Boolean by lazy {
+        type is KaErrorType || type.classifierSymbol() == null
+    }
 
     override val isFunctionType: Boolean
         get() = type is KaFunctionType && !type.isSuspend

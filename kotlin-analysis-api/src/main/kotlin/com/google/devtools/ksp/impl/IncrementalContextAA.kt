@@ -344,7 +344,7 @@ class IncrementalContextAA(
         }
 
     fun recordLookupWithSupertypes(ktType: KaType, visited: MutableSet<KaType>, extra: (KaType, PsiJavaFile) -> Unit) {
-        if (!isIncremental)
+        if (!isIncremental || ktType in visited)
             return
 
         analyze {
@@ -536,8 +536,16 @@ internal fun recordClassReferenceLookup(ktType: KaType, declaration: KSDeclarati
 internal fun recordClassReferenceLookup(fqn: String, declaration: KSDeclaration) =
     ResolverAAImpl.instance.incrementalContext.recordClassReferenceLookup(fqn, declaration)
 
-internal fun recordLookupWithSupertypes(ktType: KaType, extra: (KaType, PsiJavaFile) -> Unit = { _, _ -> }) =
-    ResolverAAImpl.instance.incrementalContext.recordLookupWithSupertypes(ktType, mutableSetOf(), extra)
+private val NO_OP_SUPERTYPE_EXTRA: (KaType, PsiJavaFile) -> Unit = { _, _ -> }
+
+internal fun recordLookupWithSupertypes(
+    ktType: KaType,
+    extra: (KaType, PsiJavaFile) -> Unit = NO_OP_SUPERTYPE_EXTRA,
+) {
+    val resolver = ResolverAAImpl.instance
+    val visited = if (extra === NO_OP_SUPERTYPE_EXTRA) resolver.recordedSupertypeLookups else mutableSetOf()
+    resolver.incrementalContext.recordLookupWithSupertypes(ktType, visited, extra)
+}
 
 internal fun recordLookupForPropertyOrMethod(declaration: KSDeclaration) =
     ResolverAAImpl.instance.incrementalContext.recordLookupForPropertyOrMethod(declaration)
