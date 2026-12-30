@@ -110,10 +110,14 @@ class ClasspathReads(private val storage: File) {
      */
     fun areStoredReadsAffectedBy(changedClasses: Collection<String>): Boolean {
         if (!storage.isFile) return true
-        val exactAndPrefixes = buildSet {
+        val normalizedChanged = buildSet {
             changedClasses.forEach { raw ->
                 val normalized = raw.replace('$', '.')
-                if (normalized.isEmpty()) return@forEach
+                if (normalized.isNotEmpty()) add(normalized)
+            }
+        }
+        val exactAndPrefixes = buildSet {
+            normalizedChanged.forEach { normalized ->
                 add("-$normalized")
                 generateSequence(normalized) { it.substringBeforeLast('.', "").ifEmpty { null } }
                     .forEach { add("+$it") }
@@ -144,6 +148,20 @@ class ClasspathReads(private val storage: File) {
                     // '$' is flattened to '.' and a nested root-package class like Root$Inner becomes Root.Inner).
                     if (exactAndPrefixes.isNotEmpty() && (line == "+" || line in exactAndPrefixes)) {
                         return@use true
+                    }
+                    // A stored nested read (e.g. +a.B.Inner) is also affected when only its
+                    // outer class changed (a.B): the outer may not have been recorded
+                    // separately, and its supertypes/annotations/members feed resolution
+                    // of the nested class.
+                    if (normalizedChanged.isNotEmpty()) {
+                        val storedName = line.substring(1)
+                        var dot = storedName.lastIndexOf('.')
+                        while (dot >= 0) {
+                            if (storedName.substring(0, dot) in normalizedChanged) {
+                                return@use true
+                            }
+                            dot = storedName.lastIndexOf('.', dot - 1)
+                        }
                     }
                     line = reader.readLine()
                 }
