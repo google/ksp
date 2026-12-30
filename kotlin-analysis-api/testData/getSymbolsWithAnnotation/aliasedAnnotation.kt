@@ -16,13 +16,23 @@
  */
 
 // TEST PROCESSOR: GetSymbolsWithAnnotationProcessor
-// PROCESSOR INPUT: Anno
+// PROCESSOR INPUT: Anno, pkg.PkgAlias, pkg.ChainedPkgAlias
 // EXPECTED:
 // Anno: ChainedClass
 // Anno: ExplicitImportClass
 // Anno: MyClass
 // Anno: OtherFileClass
 // Anno: StarImportClass
+// pkg.ChainedPkgAlias: ChainedClass
+// pkg.ChainedPkgAlias: ExplicitImportClass
+// pkg.ChainedPkgAlias: MyClass
+// pkg.ChainedPkgAlias: OtherFileClass
+// pkg.ChainedPkgAlias: StarImportClass
+// pkg.PkgAlias: ChainedClass
+// pkg.PkgAlias: ExplicitImportClass
+// pkg.PkgAlias: MyClass
+// pkg.PkgAlias: OtherFileClass
+// pkg.PkgAlias: StarImportClass
 // END
 
 // FILE: Anno.kt
@@ -51,6 +61,7 @@ package pkg
 import Anno
 
 typealias PkgAlias = Anno
+typealias ChainedPkgAlias = PkgAlias
 
 // FILE: ExplicitImportClass.kt
 

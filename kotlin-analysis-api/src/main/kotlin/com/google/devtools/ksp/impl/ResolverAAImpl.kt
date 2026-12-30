@@ -760,14 +760,16 @@ class ResolverAAImpl(
     }
 
     override fun getSymbolsWithAnnotation(annotationName: String, inDepth: Boolean): Sequence<KSAnnotated> {
-        val expandedIfAlias = analyze {
-            val classId = ClassId.fromString(annotationName)
-            val alias = findTypeAlias(classId)
-            if (alias?.isFromLibrary == true) {
-                // It is unknown which file facade in the package has the type alias.
-                alias.classId?.packageFqName?.let { incrementalContext.classpathReads?.recordPackage(it.asString()) }
+        val expandedIfAlias = FqName(annotationName).takeUnless { it.isRoot }?.let { fqName ->
+            analyze {
+                val classId = ClassId.topLevel(fqName)
+                val alias = findTypeAlias(classId)
+                if (alias?.isFromLibrary == true) {
+                    // It is unknown which file facade in the package has the type alias.
+                    alias.classId?.packageFqName?.let { incrementalContext.classpathReads?.recordPackage(it.asString()) }
+                }
+                alias?.expandedType?.symbol?.classId?.asFqNameString()
             }
-            alias?.expandedType?.symbol?.classId?.asFqNameString()
         }
         val realAnnotationName = expandedIfAlias ?: annotationName
 
