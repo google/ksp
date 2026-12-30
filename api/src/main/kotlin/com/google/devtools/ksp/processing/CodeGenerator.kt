@@ -206,7 +206,9 @@ private constructor(
      * Create a [Dependencies] to associate with an output.
      *
      * @param aggregating whether the output should be invalidated by a new source file or a change
-     *   in any of the existing files. Namely, whenever there is new information.
+     *   in any of the existing files. Namely, whenever there is new information. On incremental JVM
+     *   builds, KSP may skip processing if only the classpath changed and no recorded class or
+     *   package lookup was affected.
      * @param sources Sources for this output to depend on.
      */
     constructor(

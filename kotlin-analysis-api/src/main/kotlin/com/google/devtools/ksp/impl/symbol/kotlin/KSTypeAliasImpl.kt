@@ -18,6 +18,8 @@ package com.google.devtools.ksp.impl.symbol.kotlin
 
 import com.google.devtools.ksp.common.KSObjectCache
 import com.google.devtools.ksp.common.impl.KSNameImpl
+import com.google.devtools.ksp.impl.ResolverAAImpl
+import com.google.devtools.ksp.impl.isFromLibrary
 import com.google.devtools.ksp.impl.symbol.kotlin.resolved.KSTypeReferenceResolvedImpl
 import com.google.devtools.ksp.symbol.*
 import org.jetbrains.kotlin.analysis.api.symbols.*
@@ -27,6 +29,16 @@ class KSTypeAliasImpl private constructor(private val ktTypeAliasSymbol: KaTypeA
     AbstractKSDeclarationImpl(),
     KSExpectActual by KSExpectActualImpl(ktTypeAliasSymbol) {
     override val ktDeclarationSymbol get() = ktTypeAliasSymbol
+
+    init {
+        if (ktTypeAliasSymbol.isFromLibrary) {
+            // It is unknown which file facade in the package has the type alias.
+            ktTypeAliasSymbol.classId?.packageFqName?.let {
+                ResolverAAImpl.instance.incrementalContext.classpathReads?.recordPackage(it.asString())
+            }
+        }
+    }
+
     companion object : KSObjectCache<KaTypeAliasSymbol, KSTypeAliasImpl>() {
         fun getCached(ktTypeAliasSymbol: KaTypeAliasSymbol) =
             cache.getOrPut(ktTypeAliasSymbol) { KSTypeAliasImpl(ktTypeAliasSymbol) }

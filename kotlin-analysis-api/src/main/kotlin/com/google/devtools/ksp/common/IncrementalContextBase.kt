@@ -75,6 +75,7 @@ abstract class IncrementalContextBase(
     knownModified: List<File>,
     knownRemoved: List<File>,
     protected val changedClasses: List<String>,
+    trackClasspathReads: Boolean = false,
 ) {
     // Symbols defined in changed files. This is used to update symbolsMap in the end.
     protected val updatedSymbols = MultiMap.createSet<File, LookupSymbolWrapper>()
@@ -90,6 +91,12 @@ abstract class IncrementalContextBase(
     // Symbols defined in each file. This is saved across processing.
     // Loaded lazily because tryEarlyExitIfClean never inspects defined symbols.
     protected val symbolsMap by lazy(LazyThreadSafetyMode.NONE) { FileToSymbolsMap(File(cachesDir, "symbols")) }
+
+    private val classpathReadsFile = File(cachesDir, "classpathReads")
+
+    // What the last run read from the classpath. Only tracked on incremental JVM runs and only stored if some outputs
+    // aren't tied to sources, see hasOutputsNotTiedToSources. Null when tracking is off so reads fail closed.
+    val classpathReads: ClasspathReads? = if (trackClasspathReads) ClasspathReads(classpathReadsFile) else null
 
     private val cachesUpToDateFile = File(cachesDir, "caches.uptodate")
     private val rebuild = !cachesUpToDateFile.exists()
@@ -243,8 +250,10 @@ abstract class IncrementalContextBase(
 
     /**
      * Fast path for incremental runs in which nothing is dirty: no source was modified or removed, and no classpath
-     * change reaches a source file or an output of this module. Processors are then not run at all, so processors
-     * that only query the classpath (e.g. `getDeclarationsFromPackage`) are not given a chance to generate anything.
+     * change reaches a source file or an output of this module. Outputs that aren't tied to sources (aggregating ones
+     * and those without sources) are reached by changes of anything that the last run read from the classpath.
+     * Processors are then not run at all, so processors that only query the classpath (e.g.
+     * `getDeclarationsFromPackage`) and didn't generate anything are not given a chance to do so.
      *
      * Returns `true` if processing can be skipped. The clean outputs have then been restored from their backups, the
      * logs written and the lookup caches closed, so this context must not be used again.
@@ -271,9 +280,15 @@ abstract class IncrementalContextBase(
         // A missing key means the caches were written by an older KSP that didn't record outputs without sources
         // (Dependencies(false)). We can't prove there are none, and they'd be lost if we exited early.
         if (unassociatedOutputsKey !in sourceToOutputsMap) return null
-        // No changed inputs means there is nothing to reprocess. Newly defined symbols can be ignored:
-        // they only come from modified files.
+        // No changed inputs means only outputs not tied to sources (checked below) could be dirtied. Newly defined
+        // symbols can be ignored: they only come from modified files.
         if (changedInputs().isNotEmpty()) return null
+        // Outputs that aren't tied to sources are regenerated whenever KSP processes, but that is pointless if nothing
+        // that they can depend on changed. Fail closed when tracking is disabled (even if a stale file exists).
+        if (hasOutputsNotTiedToSources()) {
+            val reads = classpathReads ?: return null
+            if (reads.areStoredReadsAffectedBy(changedClasses)) return null
+        }
         val backupsDir = File(cachesDir, "backups")
         val toRestore = mutableListOf<Pair<File, File>>()
         val seen = HashSet<File>()
@@ -323,6 +338,9 @@ abstract class IncrementalContextBase(
         NoSourceFile(baseDir, fqn).filePath.toRelativeFile()
     }.toSet()
 
+    private fun hasOutputsNotTiedToSources(): Boolean =
+        !sourceToOutputsMap[anyChangesWildcard].isNullOrEmpty() ||
+            !sourceToOutputsMap[unassociatedOutputsKey].isNullOrEmpty()
     // The files that are dirty because of what changed since the last run, apart from those that look up newly defined
     // symbols. Shared by canSkipProcessing and calcDirtyFiles so that both agree on what is dirty.
     private fun changedInputs(dirtyFilesByCP: Set<File> = dirtyFilesByClasspath()): Set<File> = buildSet {
@@ -330,16 +348,16 @@ abstract class IncrementalContextBase(
         addAll(removed)
         addAll(dirtyFilesByCP)
         addAll(noSourceFilesOfChangedClasses().flatMap { sourceToOutputsMap[it].orEmpty() })
-        // Outputs under synthetic keys (aggregating, unassociated, or disappeared in the last run).
-        syntheticKeys.forEach { addAll(sourceToOutputsMap[it].orEmpty()) }
+        addAll(sourceToOutputsMap[removedOutputsKey].orEmpty())
     }
 
     // The files from which calcDirtyFiles propagates dirtiness, apart from those that look up newly defined symbols.
-    // Once KSP processes, files that called getSealedSubclasses are always dirty. They don't prevent the early exit:
-    // they are only recorded for Origin.KOTLIN sealed classes, whose subclasses must live in the same module, so any
-    // new, edited, or deleted subclass appears in modified or removed.
+    // Once KSP processes, outputs that aren't tied to sources are always dirty, and so are files that called
+    // getSealedSubclasses. The latter don't prevent the early exit: they are only recorded for Origin.KOTLIN sealed
+    // classes, whose subclasses must live in the same module, so any new, edited, or deleted subclass appears in
+    // modified or removed.
     private fun initialDirtyFiles(dirtyFilesByCP: Set<File>): Set<File> =
-        changedInputs(dirtyFilesByCP) + sealedMap.keys
+        changedInputs(dirtyFilesByCP) + sealedMap.keys + syntheticKeys.flatMap { sourceToOutputsMap[it].orEmpty() }
 
     // Beware: no side-effects here; Caches should only be touched in updateCaches.
     fun calcDirtyFiles(ksFiles: List<KSFile>): Collection<KSFile> = closeFilesOnException {
@@ -407,11 +425,41 @@ abstract class IncrementalContextBase(
         remove(src)
     }
 
+    /** Collects all outputs transitively reachable from [roots] in sourceToOutputsMap, in breadth-first order. */
+    private fun collectTransitiveOutputs(roots: Iterable<File>): Set<File> {
+        val visited = LinkedHashSet<File>()
+        val queue = ArrayDeque<File>()
+        roots.forEach { root ->
+            sourceToOutputsMap[root]?.forEach { out ->
+                if (visited.add(out)) queue.add(out)
+            }
+        }
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            sourceToOutputsMap[current]?.forEach { out ->
+                if (visited.add(out)) queue.add(out)
+            }
+        }
+        return visited
+    }
+
+    /**
+     * Returns the outputs of the last run that this run would have regenerated but didn't. Must be called before
+     * sourceToOutputsMap is updated.
+     */
+    private fun computeRemovedOutputs(dirtyFiles: Collection<File>, outputs: Set<File>): Set<File> {
+        // dirtyFiles may contain new files, which are unknown to sourceToOutputsMap.
+        val oldOutputs = collectTransitiveOutputs(
+            dirtyFiles + removed + noSourceFilesOfChangedClasses() + unassociatedOutputsKey + anyChangesWildcard
+        )
+        return oldOutputs - outputs
+    }
+
     private fun updateSourceToOutputs(
         dirtyFiles: Collection<File>,
         outputs: Set<File>,
         sourceToOutputs: Map<File, Set<File>>,
-        removedOutputs: List<File>,
+        removedOutputs: Set<File>,
     ) {
         // Prune deleted sources in source-to-outputs map.
         removed.forEach {
@@ -428,11 +476,29 @@ abstract class IncrementalContextBase(
             // written by an older KSP that didn't track unassociated outputs. See tryEarlyExitIfClean.
             sourceToOutputsMap[unassociatedOutputsKey] = emptyList()
         }
-
-        removedOutputs.forEach {
-            sourceToOutputsMap.removeRecursively(it)
+        // Every processing run regenerates all aggregating outputs, so drop stale ones when none were produced.
+        if (anyChangesWildcard !in sourceToOutputs) {
+            sourceToOutputsMap.removeRecursively(anyChangesWildcard)
         }
-        sourceToOutputsMap[removedOutputsKey] = removedOutputs
+
+        if (removedOutputs.isNotEmpty()) {
+            removedOutputs.forEach {
+                sourceToOutputsMap.removeRecursively(it)
+            }
+            // Prune removed outputs from any remaining (e.g. clean NoSourceFile) keys so they are neither
+            // restored in updateOutputs nor resurrected on a future early exit.
+            val preservedKeys = setOf(unassociatedOutputsKey, removedOutputsKey)
+            sourceToOutputsMap.keys.toList().forEach { src ->
+                val outs = sourceToOutputsMap[src] ?: return@forEach
+                val remaining = outs.filterNot { it in removedOutputs }
+                if (remaining.isEmpty() && src !in preservedKeys) {
+                    sourceToOutputsMap.remove(src)
+                } else {
+                    sourceToOutputsMap[src] = remaining
+                }
+            }
+        }
+        sourceToOutputsMap[removedOutputsKey] = removedOutputs.toList()
 
         // Update source-to-outputs map from those reprocessed.
         sourceToOutputs.forEach { (src, outs) ->
@@ -462,7 +528,7 @@ abstract class IncrementalContextBase(
         null
     }
 
-    private fun updateOutputs(outputs: Set<File>, cleanOutputs: Collection<File>) {
+    private fun updateOutputs(outputs: Set<File>, cleanOutputs: Collection<File>, removedOutputs: Collection<File>) {
         // Backing up outputs is necessary for two reasons:
         //
         // 1. Currently, outputs are cleaned up in the Gradle plugin when KSP processes.
@@ -485,21 +551,28 @@ abstract class IncrementalContextBase(
                 copyWithTimestamp(dst.bak(), dst.abs(), true)
             }
         }
+
+        // Delete backups of removed outputs (safe because removedOutputs were pruned from every key in
+        // sourceToOutputsMap and are disjoint from both outputs and cleanOutputs).
+        removedOutputs.forEach { removedOutput ->
+            removedOutput.bak().delete()
+        }
     }
 
     private fun updateCaches(
         dirtyFiles: Collection<File>,
         outputs: Set<File>,
-        sourceToOutputs: Map<File, Set<File>>
+        sourceToOutputs: Map<File, Set<File>>,
+        removedOutputs: Set<File>,
     ) {
-        // dirtyFiles may contain new files, which are unknown to sourceToOutputsMap.
-        val oldOutputs = (
-            dirtyFiles.flatMap { sourceToOutputsMap[it] ?: emptyList() } +
-                (sourceToOutputsMap[unassociatedOutputsKey] ?: emptyList())
-            ).distinct()
-        val removedOutputs = oldOutputs.filterNot { it in outputs }
         updateSourceToOutputs(dirtyFiles, outputs, sourceToOutputs, removedOutputs)
         updateLookupCache(dirtyFiles)
+        // Outputs that aren't tied to sources were all regenerated in this run, so earlier reads don't matter.
+        if (classpathReads != null && hasOutputsNotTiedToSources()) {
+            classpathReads.store()
+        } else {
+            classpathReadsFile.delete()
+        }
 
         // Update symbolsMap
         fun <K : Comparable<K>, V> update(m: PersistentMap<K, List<V>>, u: MultiMap<K, V>) {
@@ -616,7 +689,8 @@ abstract class IncrementalContextBase(
         }
         val dirtyOutputs = relativeOutputs.filter(::isDirty).toSet()
 
-        updateCaches(dirtySources, dirtyOutputs, dirtySourceToOutputs)
+        val removedOutputs = computeRemovedOutputs(dirtySources, dirtyOutputs)
+        updateCaches(dirtySources, dirtyOutputs, dirtySourceToOutputs, removedOutputs)
 
         val cleanOutputs = mutableSetOf<File>()
         sourceToOutputsMap.keys.forEach { source ->
@@ -624,7 +698,7 @@ abstract class IncrementalContextBase(
                 cleanOutputs.addAll(sourceToOutputsMap[source]!!)
         }
         sourceToOutputsMap.flush()
-        updateOutputs(dirtyOutputs, cleanOutputs)
+        updateOutputs(dirtyOutputs, cleanOutputs, removedOutputs)
 
         cachesDir.mkdirs()
         cachesUpToDateFile.createNewFile()
