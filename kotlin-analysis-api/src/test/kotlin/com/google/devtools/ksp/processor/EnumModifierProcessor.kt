@@ -29,15 +29,8 @@ class EnumModifierProcessor(val declarationNames: List<String>, override val api
 
     override fun process(resolver: Resolver): List<KSAnnotated> {
         declarationNames.forEach { declName ->
-            resolver.getClassDeclarationByName(declName)?.let { decl ->
-                decl.modifiers.forEach { mod ->
-                    buildString {
-                        append(declName)
-                        append(": ")
-                        append(mod.name)
-                    }.let { result.add(it) }
-                }
-            }
+            val declaration = checkNotNull(resolver.getClassDeclarationByName(declName)) { declName }
+            result.add("$declName: ${declaration.modifiers.map { it.name }.sorted()}")
         }
         return emptyList()
     }
