@@ -115,7 +115,7 @@ class KSClassDeclarationImpl private constructor(internal val ktClassOrObjectSym
         recordGetSealedSubclasses(this)
         return (ktClassOrObjectSymbol as? KaNamedClassSymbol)?.let {
             analyze {
-                it.sealedClassInheritors.map { getCached(it) }.asSequence()
+                it.sealedInheritors().map { getCached(it) }.asSequence()
             }
         } ?: emptySequence()
     }

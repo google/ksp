@@ -122,6 +122,7 @@ import org.jetbrains.kotlin.codegen.state.InfoForMangling
 import org.jetbrains.kotlin.codegen.state.collectFunctionSignatureForManglingSuffix
 import org.jetbrains.kotlin.codegen.state.md5base64
 import org.jetbrains.kotlin.fir.declarations.FirRegularClass
+import org.jetbrains.kotlin.fir.declarations.getSealedClassInheritors
 import org.jetbrains.kotlin.fir.declarations.utils.moduleName
 import org.jetbrains.kotlin.fir.java.JavaTypeParameterStack
 import org.jetbrains.kotlin.fir.java.toFirExpression
@@ -1413,4 +1414,15 @@ internal fun separateQualifierAndName(fqn: String): Pair<String, String> {
     val scope = fqn.substring(0, lastDot).normalizeLookupScope()
     val name = fqn.substring(lastDot + 1)
     return scope to name
+}
+
+/**
+ * Same as [KaSession.sealedClassInheritors], but it also works for classes declared `sealed abstract`. The Analysis API
+ * reports those as abstract and rejects them, whereas the underlying FIR class is correctly marked as sealed.
+ */
+@OptIn(SymbolInternals::class)
+internal fun KaNamedClassSymbol.sealedInheritors(): List<KaNamedClassSymbol> = analyze {
+    val firClass = (this@sealedInheritors as KaFirSymbol<*>).firSymbol.fir as FirRegularClass
+    firClass.getSealedClassInheritors(firClass.moduleData.session)
+        .mapNotNull { findClass(it) as? KaNamedClassSymbol }
 }
