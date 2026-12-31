@@ -838,17 +838,16 @@ class IncrementalEarlyExitTest {
             affecting = listOf("kotlin.text.TypeAliasesKt", "kotlin.text.NewKt"),
             unrelated = listOf("kotlin.time.NewKt"),
         ) { resolver ->
-            assertFalse(resolver.getSymbolsWithAnnotation("kotlin/text/Appendable").any())
+            assertFalse(resolver.getSymbolsWithAnnotation("kotlin.text.Appendable").any())
         }
-        // Dotted names are not resolved as packaged ClassIds by ClassId.fromString (pre-existing);
-        // verify they do not spuriously record the root package.
+        // Unresolved names should not spuriously record the root package.
         caches.deleteRecursively()
         out.deleteRecursively()
         assertAggregatingReads(
             affecting = emptyList(),
             unrelated = listOf("kotlin.time.NewKt"),
         ) { resolver ->
-            assertFalse(resolver.getSymbolsWithAnnotation("kotlin.text.Appendable").any())
+            assertFalse(resolver.getSymbolsWithAnnotation("kotlin.text.MissingAlias").any())
         }
     }
 
