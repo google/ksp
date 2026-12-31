@@ -999,6 +999,13 @@ abstract class KSPUnitTestSuite(
         runKSPTest("resolveJavaType.kt")
     }
 
+    @Bug("https://github.com/google/ksp/issues/3392", BugState.FIXED)
+    @TestMetadata("sealedAbstractClass.kt")
+    @Test
+    fun testSealedAbstractClass() {
+        runKSPTest("sealedAbstractClass.kt")
+    }
+
     @TestMetadata("sealedClass.kt")
     @Test
     fun testSealedClass() {
