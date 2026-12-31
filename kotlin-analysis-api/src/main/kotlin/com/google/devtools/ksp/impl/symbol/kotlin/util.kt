@@ -858,28 +858,44 @@ private fun fillInDeepSubstitutorMemoized(
     val unwrappedType = when (context) {
         is KaClassType -> context
         is KaFlexibleType -> {
-            fillInDeepSubstitutorMemoized(context.upperBound, substitutorBuilder, visited)
             fillInDeepSubstitutorMemoized(context.lowerBound, substitutorBuilder, visited)
+            fillInDeepSubstitutorMemoized(context.upperBound, substitutorBuilder, visited)
             return
         }
 
         else -> return
     }
-    val parameters = unwrappedType.symbol.typeParameters
-    val arguments = unwrappedType.typeArguments
-    if (parameters.size != arguments.size) {
-        throw InternalKSPException(
-            "Unexpected invalid substitution for $context",
-            NonExistLocation,
-            context.javaClass
-        )
-    }
-    parameters.zip(arguments).forEach { (param, projection) ->
-        val arg = projection.type ?: param.upperBounds.firstOrNull() ?: analyze { useSiteSession.builtinTypes.any }
-        substitutorBuilder.substitution(param, arg)
+    // Walk qualifiers from innermost outward while nested classes are `inner`,
+    // stopping at the first non-inner class so uncaptured outer type parameters
+    // (whose qualifier typeArguments are empty) are skipped.
+    val qualifiers = unwrappedType.qualifiers
+    for (i in qualifiers.lastIndex downTo 0) {
+        val qualifier = qualifiers[i]
+        val parameters = qualifier.symbol.typeParameters
+        val arguments = qualifier.typeArguments
+        if (parameters.size != arguments.size) {
+            throw InternalKSPException(
+                "Unexpected invalid substitution for $context",
+                NonExistLocation,
+                context.javaClass
+            )
+        }
+        parameters.zip(arguments).forEach { (param, projection) ->
+            // Preserve concrete bindings from the initial type or closer supertypes so
+            // declaration-site outer qualifiers (e.g. Outer<T>.BaseInner) do not clobber them.
+            if (param !in substitutorBuilder.mappings) {
+                val arg = projection.type
+                    ?: param.upperBounds.firstOrNull()
+                    ?: analyze { useSiteSession.builtinTypes.any }
+                substitutorBuilder.substitution(param, arg)
+            }
+        }
+        if ((qualifier.symbol as? KaNamedClassSymbol)?.isInner != true) {
+            break
+        }
     }
 
-    val classSymbol = context.symbol as? KaClassSymbol ?: return
+    val classSymbol = unwrappedType.symbol as? KaClassSymbol ?: return
     if (!visited.add(classSymbol)) {
         return
     }
