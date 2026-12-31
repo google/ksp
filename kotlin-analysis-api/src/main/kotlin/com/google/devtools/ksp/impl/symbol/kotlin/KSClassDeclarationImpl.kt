@@ -33,6 +33,7 @@ import com.google.devtools.ksp.symbol.*
 import com.intellij.psi.PsiClass
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.symbols.*
+import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.abbreviationOrSelf
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -141,12 +142,25 @@ class KSClassDeclarationImpl private constructor(internal val ktClassOrObjectSym
         )?.let { error -> return error }
         return analyze {
             if (typeArguments.isEmpty()) {
-                typeParameters.map { buildTypeParameterType((it as KSTypeParameterImpl).ktTypeParameterSymbol) }
-                    .let { typeParameterTypes ->
-                        buildClassType(ktClassOrObjectSymbol) {
-                            typeParameterTypes.forEach { argument(it) }
-                        }
+                // For inner classes, include outer class type parameters (innermost-first)
+                // matching the behavior of asStarProjectedType() and resolved KSType.arguments
+                val typeParameterTypes = mutableListOf<KaType>()
+                var current: KSClassDeclarationImpl? = this@KSClassDeclarationImpl
+                while (current != null) {
+                    current.typeParameters
+                        .map { buildTypeParameterType((it as KSTypeParameterImpl).ktTypeParameterSymbol) }
+                        .forEach { typeParameterTypes.add(it) } // append to maintain innermost-first order
+                    current = if ((current.ktClassOrObjectSymbol as? KaNamedClassSymbol)?.isInner == true) {
+                        current.parent as? KSClassDeclarationImpl
+                    } else {
+                        null
                     }
+                }
+                buildClassType(ktClassOrObjectSymbol) {
+                    typeParameterTypes.forEach { type ->
+                        argument(type)
+                    }
+                }
             } else {
                 buildClassType(ktClassOrObjectSymbol) {
                     typeArguments.forEach { argument(it.toKtTypeProjection()) }
@@ -165,7 +179,7 @@ class KSClassDeclarationImpl private constructor(internal val ktClassOrObjectSym
                         current.ktClassOrObjectSymbol.typeParameters.forEach { _ ->
                             argument(typeCreator.starTypeProjection())
                         }
-                        current = if (Modifier.INNER in current.modifiers) {
+                        current = if ((current.ktClassOrObjectSymbol as? KaNamedClassSymbol)?.isInner == true) {
                             current.parent
                         } else {
                             null
