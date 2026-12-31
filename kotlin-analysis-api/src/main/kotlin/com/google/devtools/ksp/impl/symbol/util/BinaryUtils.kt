@@ -19,20 +19,16 @@ package com.google.devtools.ksp.impl.symbol.util
 
 import com.google.devtools.ksp.KspExperimental
 import com.google.devtools.ksp.common.KSObjectCache
-import com.google.devtools.ksp.getClassDeclarationByName
 import com.google.devtools.ksp.impl.ResolverAAImpl
 import com.google.devtools.ksp.impl.symbol.kotlin.AbstractKSDeclarationImpl
 import com.google.devtools.ksp.impl.symbol.kotlin.KSFunctionDeclarationImpl
 import com.google.devtools.ksp.impl.symbol.kotlin.KSPropertyDeclarationImpl
 import com.google.devtools.ksp.impl.symbol.kotlin.analyze
-import com.google.devtools.ksp.processing.Resolver
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSDeclaration
-import com.google.devtools.ksp.symbol.KSType
 import com.intellij.openapi.vfs.VirtualFile
-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCliJavaFileManagerImpl
-import org.jetbrains.kotlin.load.java.structure.impl.JavaClassImpl
 import org.jetbrains.kotlin.load.kotlin.KotlinJvmBinaryClass
+import org.jetbrains.kotlin.load.kotlin.VirtualFileFinderFactory
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.org.objectweb.asm.ClassReader
@@ -46,18 +42,22 @@ import java.util.IdentityHashMap
 
 data class BinaryClassInfo(
     val fieldAccFlags: Map<String, Int>,
-    val methodAccFlags: Map<String, Int>
+    val methodAccFlags: Map<String, Int>,
+    // Internal names of the exceptions in each method's `throws` clause, keyed by method name + descriptor.
+    val methodExceptions: Map<String, List<String>>,
 )
 
 /**
- * Lookup cache for field names for deserialized classes.
- * To check if a field has backing field, we need to look for binary field names, hence they are cached here.
+ * Lookup cache for what KSP reads from the class files of deserialized classes: field and method access flags (to
+ * check if a field has a backing field, we need to look for binary field names) and declared exceptions.
  */
 object BinaryClassInfoCache : KSObjectCache<ClassId, BinaryClassInfo?>() {
-    fun getCached(classId: ClassId, fileManager: KotlinCliJavaFileManagerImpl) = cache.getOrPut(classId) {
+    fun getCached(classId: ClassId) = cache.getOrPut(classId) {
         val fieldAccFlags = mutableMapOf<String, Int>()
         val methodAccFlags = mutableMapOf<String, Int>()
-        val virtualFileContent = classId.getFileContent(fileManager) ?: return@getOrPut null
+        val methodExceptions = mutableMapOf<String, List<String>>()
+        val virtualFileContent = classId.getVirtualFile()?.contentsToByteArray() ?: return@getOrPut null
+        validateClassfileFormat(virtualFileContent)
         ClassReader(virtualFileContent).accept(
             object : ClassVisitor(Opcodes.API_VERSION) {
                 override fun visitField(
@@ -82,15 +82,24 @@ object BinaryClassInfoCache : KSObjectCache<ClassId, BinaryClassInfo?>() {
                 ): MethodVisitor? {
                     if (name != null) {
                         methodAccFlags[name + descriptor] = access
+                        if (!exceptions.isNullOrEmpty()) {
+                            methodExceptions[name + descriptor] = exceptions.toList()
+                        }
                     }
                     return null
                 }
             },
             ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES
         )
-        BinaryClassInfo(fieldAccFlags, methodAccFlags)
+        BinaryClassInfo(fieldAccFlags, methodAccFlags, methodExceptions)
     }
 }
+
+/**
+ * The member order of library classes, which only depends on their class files, so each class file is read once.
+ */
+@OptIn(KspExperimental::class)
+internal object DeclarationOrderingCache : KSObjectCache<ClassId, DeclarationOrdering?>()
 
 fun KSAnnotated.hasAnnotation(fqn: String): Boolean =
     annotations.any {
@@ -108,39 +117,6 @@ private fun validateClassfileFormat(content: ByteArray) {
     if (magic != 0xCAFEBABE.toInt()) {
         throw IllegalArgumentException("Invalid bytecode format: $magic")
     }
-}
-
-fun Resolver.extractThrowsFromClassFile(
-    virtualFileContent: ByteArray,
-    jvmDesc: String?,
-    simpleName: String?
-): Sequence<KSType> {
-    validateClassfileFormat(virtualFileContent)
-
-    val exceptionNames = mutableListOf<String>()
-    ClassReader(virtualFileContent).accept(
-        object : ClassVisitor(Opcodes.API_VERSION) {
-            override fun visitMethod(
-                access: Int,
-                name: String?,
-                descriptor: String?,
-                signature: String?,
-                exceptions: Array<out String>?,
-            ): MethodVisitor {
-                if (name == simpleName && jvmDesc == descriptor) {
-                    exceptions?.toList()?.let { exceptionNames.addAll(it) }
-                }
-                return object : MethodVisitor(Opcodes.API_VERSION) {
-                }
-            }
-        },
-        ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES
-    )
-    return exceptionNames.mapNotNull {
-        this.getClassDeclarationByName(
-            it.replace("/", ".").replace("$", ".")
-        )?.asStarProjectedType()
-    }.asSequence()
 }
 
 @KspExperimental
@@ -300,11 +276,16 @@ internal class DeclarationOrdering(
     }
 }
 
-// Expensive; Use with caution.
-internal fun ClassId.getFileContent(fileManager: KotlinCliJavaFileManagerImpl): ByteArray? =
-    getVirtualFile(fileManager)?.contentsToByteArray()
-
-internal fun ClassId.getVirtualFile(fileManager: KotlinCliJavaFileManagerImpl): VirtualFile? =
+/**
+ * The class file that holds this class.
+ *
+ * Looked up in the classpath index instead of the Java file manager so KSP does not build Java PSI for the class file
+ * just to obtain its [VirtualFile]. Uses [this] rather than [ClassId.outermostClassId] so nested classes resolve to
+ * their own `Outer$Inner.class` bytecode file.
+ */
+internal fun ClassId.getVirtualFile(): VirtualFile? =
     analyze {
-        (fileManager.findClass(this@getVirtualFile, analysisScope) as? JavaClassImpl)?.virtualFile
+        VirtualFileFinderFactory.getInstance(ResolverAAImpl.instance.project)
+            .create(analysisScope)
+            .findVirtualFileWithHeader(this@getVirtualFile)
     }

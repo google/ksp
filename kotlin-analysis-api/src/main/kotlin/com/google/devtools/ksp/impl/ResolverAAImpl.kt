@@ -78,8 +78,7 @@ import com.google.devtools.ksp.impl.symbol.kotlin.typeArguments
 import com.google.devtools.ksp.impl.symbol.kotlin.updateFromParents
 import com.google.devtools.ksp.impl.symbol.util.BinaryClassInfoCache
 import com.google.devtools.ksp.impl.symbol.util.DeclarationOrdering
-import com.google.devtools.ksp.impl.symbol.util.extractThrowsFromClassFile
-import com.google.devtools.ksp.impl.symbol.util.getFileContent
+import com.google.devtools.ksp.impl.symbol.util.DeclarationOrderingCache
 import com.google.devtools.ksp.impl.symbol.util.getVirtualFile
 import com.google.devtools.ksp.isAbstract
 import com.google.devtools.ksp.isConstructor
@@ -118,6 +117,7 @@ import com.intellij.psi.PsiMethod
 import com.intellij.psi.impl.file.impl.JavaFileManager
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaImplementationDetail
+import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.components.buildSubstitutor
 import org.jetbrains.kotlin.analysis.api.fir.types.KaFirType
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
@@ -130,6 +130,7 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaPropertyAccessorSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaTypeAliasSymbol
+import org.jetbrains.kotlin.analysis.api.types.KaSubstitutor
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.symbol
 import org.jetbrains.kotlin.analysis.decompiler.stub.file.ClsKotlinBinaryClassCache
@@ -208,6 +209,9 @@ class ResolverAAImpl(
 
     lateinit var propertyAsMemberOfCache: MutableMap<Pair<KSPropertyDeclaration, KSType>, KSType>
     lateinit var functionAsMemberOfCache: MutableMap<Pair<KSFunctionDeclaration, KSType>, KSFunction>
+    @OptIn(KaExperimentalApi::class)
+    private val deepSubstitutorCache = mutableMapOf<KaType, KaSubstitutor>()
+    internal val recordedSupertypeLookups = mutableSetOf<KaType>()
     val javaFileManager = project.getService(JavaFileManager::class.java) as KotlinCliJavaFileManagerImpl
     private val classBinaryCache = ClsKotlinBinaryClassCache()
     private val packageInfoFiles by lazyMemoizedSequence {
@@ -392,9 +396,8 @@ class ResolverAAImpl(
         // TODO: Might be a good idea to cache this result? Let's hold off until we can measure it.
         get() = when (origin) {
             Origin.KOTLIN_LIB, Origin.JAVA_LIB -> {
-                val fileManager = instance.javaFileManager
                 val classId = containingClassId() ?: return 0
-                BinaryClassInfoCache.getCached(classId, fileManager)
+                BinaryClassInfoCache.getCached(classId)
                     ?.fieldAccFlags?.get(this.simpleName.asString()) ?: 0
             }
 
@@ -410,9 +413,8 @@ class ResolverAAImpl(
         get() = when (origin) {
             Origin.KOTLIN_LIB, Origin.JAVA_LIB -> {
                 val jvmDesc = mapToJvmSignatureInternal(this)
-                val fileManager = instance.javaFileManager
                 val classId = containingClassId() ?: return 0
-                BinaryClassInfoCache.getCached(classId, fileManager)
+                BinaryClassInfoCache.getCached(classId)
                     ?.methodAccFlags?.get(this.simpleName.asString() + jvmDesc) ?: 0
             }
 
@@ -493,7 +495,6 @@ class ResolverAAImpl(
         }
 
         require(container is AbstractKSDeclarationImpl)
-        val fileManager = instance.javaFileManager
         var parentClass: KSNode = container
         while (parentClass.parent != null &&
             (parentClass !is KSClassDeclarationImpl || parentClass.ktClassOrObjectSymbol.classId == null)
@@ -512,9 +513,11 @@ class ResolverAAImpl(
         }
 
         val classId = parentClass.ktClassOrObjectSymbol.classId ?: return container.declarations
-        val virtualFile = classId.getVirtualFile(fileManager) ?: return container.declarations
-        val kotlinClass = classBinaryCache.getKotlinBinaryClass(virtualFile) ?: return container.declarations
-        val declarationOrdering = DeclarationOrdering(kotlinClass)
+        val declarationOrdering = DeclarationOrderingCache.cache.getOrPut(classId) {
+            val virtualFile = classId.getVirtualFile() ?: return@getOrPut null
+            val kotlinClass = classBinaryCache.getKotlinBinaryClass(virtualFile) ?: return@getOrPut null
+            DeclarationOrdering(kotlinClass)
+        } ?: return container.declarations
 
         @Suppress("UNCHECKED_CAST")
         return (container.declarations as? Sequence<AbstractKSDeclarationImpl>)
@@ -579,6 +582,12 @@ class ResolverAAImpl(
         }
     }
 
+    // Resolves the internal names of exception classes, as found in a class file.
+    private fun List<String>?.toKSTypes(): Sequence<KSType> =
+        orEmpty().mapNotNull {
+            getClassDeclarationByName(it.replace("/", ".").replace("$", "."))?.asStarProjectedType()
+        }.asSequence()
+
     override fun getJvmCheckedException(accessor: KSPropertyAccessor): Sequence<KSType> {
         return when (accessor.origin) {
             Origin.KOTLIN, Origin.SYNTHETIC -> {
@@ -586,18 +595,13 @@ class ResolverAAImpl(
             }
 
             Origin.KOTLIN_LIB, Origin.JAVA_LIB -> {
-                val fileManager = javaFileManager
                 val parentClass = accessor.findParentOfType<KSClassDeclaration>()
                 val classId = (parentClass as KSClassDeclarationImpl).ktClassOrObjectSymbol.classId
                     ?: return emptySequence()
-                val virtualFileContent = classId.getFileContent(fileManager) ?: return emptySequence()
-                val jvmDesc = this.mapToJvmSignatureInternal(accessor)
-                extractThrowsFromClassFile(
-                    virtualFileContent,
-                    jvmDesc,
-                    (if (accessor is KSPropertyGetter) "get" else "set") +
-                        accessor.receiver.simpleName.asString().replaceFirstChar(Char::uppercaseChar)
-                )
+                val jvmDesc = this.mapToJvmSignatureInternal(accessor) ?: return emptySequence()
+                val methodName = (if (accessor is KSPropertyGetter) "get" else "set") +
+                    accessor.receiver.simpleName.asString().replaceFirstChar(Char::uppercaseChar)
+                BinaryClassInfoCache.getCached(classId)?.methodExceptions?.get(methodName + jvmDesc).toKSTypes()
             }
 
             else -> emptySequence()
@@ -622,13 +626,12 @@ class ResolverAAImpl(
             }
 
             Origin.KOTLIN_LIB, Origin.JAVA_LIB -> {
-                val fileManager = javaFileManager
                 val parentClass = function.findParentOfType<KSClassDeclaration>()
                 val classId = (parentClass as KSClassDeclarationImpl).ktClassOrObjectSymbol.classId
                     ?: return emptySequence()
-                val virtualFileContent = classId.getFileContent(fileManager) ?: return emptySequence()
-                val jvmDesc = this.mapToJvmSignature(function)
-                extractThrowsFromClassFile(virtualFileContent, jvmDesc, function.simpleName.asString())
+                val jvmDesc = this.mapToJvmSignature(function) ?: return emptySequence()
+                BinaryClassInfoCache.getCached(classId)
+                    ?.methodExceptions?.get(function.simpleName.asString() + jvmDesc).toKSTypes()
             }
 
             else -> emptySequence()
@@ -971,6 +974,14 @@ class ResolverAAImpl(
     }
 
     @OptIn(KaExperimentalApi::class)
+    private fun KaSession.getDeepSubstitutor(type: KaType): KaSubstitutor =
+        deepSubstitutorCache.getOrPut(type) {
+            buildSubstitutor {
+                fillInDeepSubstitutor(type, this@buildSubstitutor)
+            }
+        }
+
+    @OptIn(KaExperimentalApi::class)
     internal fun computeAsMemberOf(property: KSPropertyDeclaration, containing: KSType): KSType {
         val declaredIn = property.closestClassDeclaration()
             ?: throw IllegalArgumentException(
@@ -993,26 +1004,28 @@ class ResolverAAImpl(
                     )
                 }
                 analyze {
-                    buildSubstitutor {
-                        fillInDeepSubstitutor(containing.type, this@buildSubstitutor)
-                    }.let {
-                        // recursively substitute to ensure transitive substitution works.
-                        // should fix in upstream as well.
-                        var result = resolved.type
-                        var cnt = 0
-                        while (it.substitute(result) != result) {
-                            if (cnt > 100) {
-                                throw InternalKSPException(
-                                    message = "Potential infinite loop in type substitution for computeAsMemberOf",
-                                    property.location,
-                                    property.javaClass
-                                )
-                            }
-                            result = it.substitute(result)
-                            cnt += 1
-                        }
-                        KSTypeImpl.getCached(result)
+                    val substitutor = getDeepSubstitutor(containing.type)
+                    if (substitutor is KaSubstitutor.Empty) {
+                        return@analyze resolved
                     }
+                    // recursively substitute to ensure transitive substitution works.
+                    // should fix in upstream as well.
+                    var result = resolved.type
+                    var next = substitutor.substitute(result)
+                    var cnt = 0
+                    while (next != result) {
+                        if (cnt > 100) {
+                            throw InternalKSPException(
+                                message = "Potential infinite loop in type substitution for computeAsMemberOf",
+                                property.location,
+                                property.javaClass
+                            )
+                        }
+                        result = next
+                        next = substitutor.substitute(result)
+                        cnt += 1
+                    }
+                    KSTypeImpl.getCached(result)
                 }
             } else {
                 return if (resolved.isError) resolved else KSErrorType(resolved.toString())
@@ -1043,34 +1056,35 @@ class ResolverAAImpl(
                     )
                 }
                 analyze {
-                    buildSubstitutor {
-                        fillInDeepSubstitutor(containing.type, this@buildSubstitutor)
-                    }.let {
-                        // recursively substitute to ensure transitive substitution works.
-                        // should fix in upstream as well.
-                        // for functions we need to test both returnType and value parameters converges.
-                        var funcToSub = (function as KSFunctionDeclarationImpl).ktFunctionSymbol.substitute(it)
-                        var next = funcToSub.substitute(it)
-                        var cnt = 0
-                        while (
-                            funcToSub.returnType != next.returnType ||
-                            funcToSub.valueParameters.zip(next.valueParameters)
-                                .any { it.first.returnType != it.second.returnType } ||
-                            funcToSub.receiverType != next.receiverType
-                        ) {
-                            if (cnt > 100) {
-                                throw InternalKSPException(
-                                    message = "Potential infinite loop in type substitution for computeAsMemberOf",
-                                    function.location,
-                                    function.javaClass
-                                )
-                            }
-                            funcToSub = next
-                            next = funcToSub.substitute(it)
-                            cnt += 1
-                        }
-                        KSFunctionImpl(funcToSub, it)
+                    val substitutor = getDeepSubstitutor(containing.type)
+                    val ktFunctionSymbol = (function as KSFunctionDeclarationImpl).ktFunctionSymbol
+                    if (substitutor is KaSubstitutor.Empty) {
+                        return@analyze KSFunctionImpl(ktFunctionSymbol.substitute(substitutor), substitutor)
                     }
+                    // recursively substitute to ensure transitive substitution works.
+                    // should fix in upstream as well.
+                    // for functions we need to test both returnType and value parameters converges.
+                    var funcToSub = ktFunctionSymbol.substitute(substitutor)
+                    var next = funcToSub.substitute(substitutor)
+                    var cnt = 0
+                    while (
+                        funcToSub.returnType != next.returnType ||
+                        funcToSub.valueParameters.zip(next.valueParameters)
+                            .any { it.first.returnType != it.second.returnType } ||
+                        funcToSub.receiverType != next.receiverType
+                    ) {
+                        if (cnt > 100) {
+                            throw InternalKSPException(
+                                message = "Potential infinite loop in type substitution for computeAsMemberOf",
+                                function.location,
+                                function.javaClass
+                            )
+                        }
+                        funcToSub = next
+                        next = funcToSub.substitute(substitutor)
+                        cnt += 1
+                    }
+                    KSFunctionImpl(funcToSub, substitutor)
                 }
             } else KSFunctionErrorImpl(function)
         }
