@@ -235,12 +235,16 @@ class IncrementalEarlyExitTest {
 
     private fun ClasspathReads.recordReads() {
         recordClass("p2.Read")
+        recordClass("p2.Outer\$Inner")
         recordMissingClass("p2.missing")
         recordPackage("p3")
     }
 
     private fun assertReadsPreventEarlyExit() {
-        listOf("p2.Read", "p2.Read.Nested", "p2.Read\$Nested", "p2.missing", "p3.New", "p3.New.Nested").forEach {
+        listOf(
+            "p2.Read", "p2.Read.Nested", "p2.Read\$Nested", "p2.Outer", "p2.Outer.Inner", "p2.Outer\$Inner",
+            "p2.missing", "p3.New", "p3.New.Nested",
+        ).forEach {
             assertFalse(canExitEarly(changed = listOf("p1.Unrelated", it)), it)
         }
         listOf("p2.Unrelated", "p2.Reader", "p2.missing.Unrelated", "p2", "p31.New").forEach {
@@ -268,6 +272,11 @@ class IncrementalEarlyExitTest {
         assertTrue(nested.isFile)
         assertTrue(ClasspathReads(nested).areStoredReadsAffectedBy(listOf("p2.Outer.Inner")))
         assertTrue(ClasspathReads(nested).areStoredReadsAffectedBy(listOf("p2.Outer\$Inner")))
+        assertTrue(ClasspathReads(nested).areStoredReadsAffectedBy(listOf("p2.Outer")), "outer class changed")
+        assertFalse(
+            ClasspathReads(nested).areStoredReadsAffectedBy(listOf("p2")),
+            "p2 is the package, not an outer class",
+        )
         assertFalse(ClasspathReads(nested).areStoredReadsAffectedBy(listOf("p2.Other")))
 
         val root = File(tmp, "rootReads")
@@ -301,7 +310,7 @@ class IncrementalEarlyExitTest {
             "invalid utf-8 in body" to flippedUtf8,
             "wrong checksum" to flippedCrc,
             "trailing data after end sentinel" to "$validText+p2.Extra\n".toByteArray(),
-            "malformed entry" to "#ksp-classpath-reads-v1\nbad\n#end 0\n".toByteArray(),
+            "malformed entry" to "#ksp-classpath-reads-v2\nbad\n#end 0\n".toByteArray(),
             "invalid header utf-8" to byteArrayOf(0x23, 0xFF.toByte(), 0xFE.toByte()),
         )
         invalidContents.forEach { (label, bytes) ->

@@ -34,13 +34,17 @@ import java.util.zip.CRC32
  *
  * If no source changed and none of these did, processors would see exactly what they saw in that run.
  *
- * Names are spelled like `changedClasses`, i.e. nested classes are separated by dots.
+ * Recorded names separate nested classes with `$` and package segments with dots, e.g. `a.B$Inner` for `Inner` nested
+ * in `a.B`, so that an outer class can be told apart from a package prefix: `a.B$Inner` is affected by a change to
+ * `a.B`, but `p2.Read` is not affected by a change to a root-package class named `p2`. `changedClasses` may spell
+ * nested classes with either dots or `$`; they are normalized before matching.
  */
 class ClasspathReads(private val storage: File) {
-    // Affected by changes of the same name, or of anything nested in it.
+    // Affected by changes of the same name, of anything nested in it, or of an outer class of a nested class.
     private val classesAndPackages: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    // Affected by changes of the same name only. These names may also be packages, e.g. when resolving `a.b.C`.
+    // Affected by changes of the same name, or of an outer class of a nested class. These names may also be packages,
+    // e.g. when resolving `a.b.C`.
     private val missingClasses: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     // File facades and multifile parts. To check whether a package has a type alias of some name, the compiler loads all
@@ -59,16 +63,21 @@ class ClasspathReads(private val storage: File) {
 
     fun isPackagePart(fqn: String): Boolean = fqn in packageParts
 
+    /** Records a class read. Nested classes in [fqn] must be separated by `$`, not dots; see the class docs. */
     fun recordClass(fqn: String) {
-        classesAndPackages.add(fqn.replace('$', '.'))
+        classesAndPackages.add(fqn)
     }
 
+    /**
+     * Records a missing class. Nested classes in [fqn] should be separated by `$`, not dots, when the boundary is
+     * known, so that a change to the outer class matches; see the class docs.
+     */
     fun recordMissingClass(fqn: String) {
-        missingClasses.add(fqn.replace('$', '.'))
+        missingClasses.add(fqn)
     }
 
     fun recordPackage(fqn: String) {
-        classesAndPackages.add(fqn.replace('$', '.'))
+        classesAndPackages.add(fqn)
     }
 
     /** Replaces what was stored by an earlier run with what was recorded since this object was created. */
@@ -83,12 +92,16 @@ class ClasspathReads(private val storage: File) {
                 out.write(bytes)
                 out.write('\n'.code)
             }
+            // Subsumption is checked on dot-normalized names: a stored `+a.B` (or package `a`) already matches every
+            // change that `+a.B$Inner` or `-a.B$Inner` would, including a change to the outer class `a.B` itself.
+            val normalizedClassesAndPackages = classesAndPackages.mapTo(mutableSetOf()) { it.replace('$', '.') }
             fun hasPositiveAncestor(name: String, includeSelf: Boolean): Boolean {
-                if (includeSelf && name in classesAndPackages) return true
-                var dot = name.lastIndexOf('.')
+                val normalized = name.replace('$', '.')
+                if (includeSelf && normalized in normalizedClassesAndPackages) return true
+                var dot = normalized.lastIndexOf('.')
                 while (dot >= 0) {
-                    if (name.substring(0, dot) in classesAndPackages) return true
-                    dot = name.lastIndexOf('.', dot - 1)
+                    if (normalized.substring(0, dot) in normalizedClassesAndPackages) return true
+                    dot = normalized.lastIndexOf('.', dot - 1)
                 }
                 return false
             }
@@ -144,23 +157,24 @@ class ClasspathReads(private val storage: File) {
                         return@use true
                     }
                     feed(line)
-                    // Keep root-package "+" matching every changed class (including names containing '.', because
-                    // '$' is flattened to '.' and a nested root-package class like Root$Inner becomes Root.Inner).
-                    if (exactAndPrefixes.isNotEmpty() && (line == "+" || line in exactAndPrefixes)) {
+                    // Keep root-package "+" matching every changed class, including a nested root-package class
+                    // like Root$Inner, which is normalized to Root.Inner above.
+                    val dotLine = if ('$' in line) line.replace('$', '.') else line
+                    if (exactAndPrefixes.isNotEmpty() && (line == "+" || dotLine in exactAndPrefixes)) {
                         return@use true
                     }
-                    // A stored nested read (e.g. +a.B.Inner) is also affected when only its
-                    // outer class changed (a.B): the outer may not have been recorded
-                    // separately, and its supertypes/annotations/members feed resolution
-                    // of the nested class.
-                    if (normalizedChanged.isNotEmpty()) {
+                    // A stored nested read (e.g. +a.B$Inner) is also affected when only its outer class changed
+                    // (a.B): the outer may not have been recorded separately, and its supertypes, annotations and
+                    // members feed resolution of the nested class. Only prefixes at a '$' boundary are outer
+                    // classes, so a package prefix does not match: +p2.Read is not affected by a changed p2.
+                    if (normalizedChanged.isNotEmpty() && '$' in line) {
                         val storedName = line.substring(1)
-                        var dot = storedName.lastIndexOf('.')
-                        while (dot >= 0) {
-                            if (storedName.substring(0, dot) in normalizedChanged) {
+                        var dollar = storedName.indexOf('$')
+                        while (dollar >= 0) {
+                            if (storedName.substring(0, dollar).replace('$', '.') in normalizedChanged) {
                                 return@use true
                             }
-                            dot = storedName.lastIndexOf('.', dot - 1)
+                            dollar = storedName.indexOf('$', dollar + 1)
                         }
                     }
                     line = reader.readLine()
@@ -173,7 +187,9 @@ class ClasspathReads(private val storage: File) {
     }
 
     private companion object {
-        const val HEADER = "#ksp-classpath-reads-v1"
+        // v2: nested classes are stored with '$' separators. A v1 file flattened them to dots, so it cannot tell an
+        // outer class from a package prefix and must fail closed instead of being matched as if it could.
+        const val HEADER = "#ksp-classpath-reads-v2"
         const val FOOTER_PREFIX = "#end "
     }
 }
@@ -205,16 +221,21 @@ internal class ReadTrackingJvmDependenciesIndex(
         acceptedExtensions: JavaFileExtensions,
     ): Collection<VirtualFile> = index.findClassVirtualFiles(classId, acceptedExtensions).also { files ->
         val fqn = classId.asFqNameString()
+        val pkg = classId.packageFqName.asString()
+        // asFqNameString separates nested classes with dots, like package segments. Re-encode the part after the
+        // package with '$' separators so ClasspathReads can tell an outer class from a package prefix.
+        val relative = if (pkg.isEmpty()) fqn else fqn.removePrefix("$pkg.")
+        val nested = relative.replace('.', '$')
+        val encoded = if (pkg.isEmpty()) nested else "$pkg.$nested"
         when {
-            files.isEmpty() -> reads.recordMissingClass(fqn)
+            files.isEmpty() -> reads.recordMissingClass(encoded)
             ignorePackageParts && reads.isPackagePart(fqn) -> {}
             else -> {
-                reads.recordClass(fqn)
+                reads.recordClass(encoded)
                 if (!ignorePackageParts) {
                     // Adding a package-info.class (e.g. @NullMarked) can change nullability for Java classes in this
                     // package. When none exists, the compiler short-circuits via knownClassNamesInPackage and never
                     // calls findClassVirtualFiles for package-info.
-                    val pkg = classId.packageFqName.asString()
                     reads.recordClass(if (pkg.isEmpty()) "package-info" else "$pkg.package-info")
                 }
             }
