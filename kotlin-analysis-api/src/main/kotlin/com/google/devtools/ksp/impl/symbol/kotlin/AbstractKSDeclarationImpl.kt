@@ -150,8 +150,9 @@ abstract class AbstractKSDeclarationImpl : KSDeclaration, Deferrable {
         return simpleName.asString()
     }
 
-    override val docString: String?
-        get() = ktDeclarationSymbol.toDocString()
+    override val docString: String? by lazy {
+        ktDeclarationSymbol.toDocString()
+    }
 
     internal open val originalAnnotations: Sequence<KSAnnotation> by lazyMemoizedSequence {
         if (ktDeclarationSymbol.psi is KtAnnotated) {

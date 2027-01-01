@@ -25,6 +25,7 @@ import com.google.devtools.ksp.common.toKSModifiers
 import com.google.devtools.ksp.impl.ResolverAAImpl
 import com.google.devtools.ksp.impl.symbol.java.KSAnnotationJavaImpl
 import com.google.devtools.ksp.impl.symbol.kotlin.resolved.KSTypeReferenceResolvedImpl
+import com.google.devtools.ksp.impl.symbol.util.getDocString
 import com.google.devtools.ksp.symbol.*
 import com.intellij.psi.PsiField
 import com.intellij.psi.PsiModifier
@@ -199,6 +200,10 @@ private class KSPropertyDeclarationJavaPsiImpl(
 
     override val annotations: Sequence<KSAnnotation> by lazyMemoizedSequence {
         psiField.annotations.asSequence().map { KSAnnotationJavaImpl.getCached(it, this) }
+    }
+
+    override val docString: String? by lazy {
+        psiField.getDocString()
     }
 }
 

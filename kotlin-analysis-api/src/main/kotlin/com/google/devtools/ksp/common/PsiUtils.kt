@@ -76,16 +76,6 @@ fun Project.findLocationString(file: PsiFile, offset: Int): String {
     return "${file.virtualFile.path}: (${lineNumber + 1}, ${offsetInLine + 1})"
 }
 
-private fun parseDocString(raw: String): String? {
-    val t1 = raw.trim()
-    if (!t1.startsWith("/**") || !t1.endsWith("*/"))
-        return null
-    val lineSep = t1.findAnyOf(listOf("\r\n", "\n", "\r"))?.second ?: ""
-    return t1.trim('/').trim('*').lines().joinToString(lineSep) {
-        it.trimStart().trimStart('*')
-    }
-}
-
 inline fun <reified T> PsiElement.findParentOfType(): T? {
     var parent = this.parent
     while (parent != null && parent !is T) {
