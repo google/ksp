@@ -154,8 +154,7 @@ internal class DeclarationOrdering(
     // methods. That being said, we only do it when we find multiple methods with the same name
     // otherwise, there is no reason to compute the jvm signature.
     private val methodOrdering = mutableMapOf<String, MutableMap<String, Int>>()
-    // This map is built while we are sorting to ensure for the same declaration, we return the same
-    // order, in case it is not found in fields / methods.
+    // Memoizes computed order values during sorting to avoid recomputing JVM names and signatures.
     private val declOrdering = IdentityHashMap<KSDeclaration, Int>()
     // Helper class to generate ids that can be used for comparison.
     private val orderProvider = OrderProvider()
@@ -224,9 +223,7 @@ internal class DeclarationOrdering(
             else -> {
                 // need to match using the jvm signature
                 val jvmDescriptor = getJvmDesc()
-                methods.getOrPut(jvmDescriptor) {
-                    orderProvider.next(jvmName)
-                }
+                methods[jvmDescriptor] ?: orderProvider.next(jvmName)
             }
         }
     }
@@ -254,41 +251,48 @@ internal class DeclarationOrdering(
 
     /**
      * Helper class to generate order values for items.
-     * Each time we see a new declaration, we give it an increasing order.
+     * Each time we visit a member in bytecode, we give it an increasing order. Once [seal] is
+     * called, unmapped declarations share the same sentinel index ([nextId]) so [comparator] does
+     * not depend on comparison order and stable sorting preserves their relative input order after
+     * all declarations found in bytecode.
      *
      * This provider can also run in STRICT MODE to ensure that if we don't find an expected value
-     * during sorting, we can crash instead of picking the next ID. For now, it is only used for
-     * testing.
+     * during sorting, we can crash instead of returning the fallback index. For now, it is only
+     * used for testing.
      */
     private class OrderProvider {
         private var nextId = 0
         private var sealed = false
 
         /**
-         * Seals the provider, preventing it from generating new IDs if [STRICT_MODE] is enabled.
+         * Seals the provider so subsequent lookups return a fixed fallback index (or throw if
+         * [STRICT_MODE] is enabled).
          */
         fun seal() {
             sealed = true
         }
 
         /**
-         * Returns the next available order value.
+         * Returns the next available order value before [seal], or the shared fallback index after.
          *
          * @param ref Used for logging if the data is sealed, and we shouldn't provide a new order.
          */
         fun next(ref: Any): Int {
-            check(!sealed || !STRICT_MODE) {
-                "couldn't find item $ref"
+            if (sealed) {
+                check(!STRICT_MODE) {
+                    "couldn't find item $ref"
+                }
+                return nextId
             }
-            return nextId ++
+            return nextId++
         }
 
         /**
-         * Returns the next ID without checking whether the model is sealed or not. This is useful
-         * for declarations where we don't care about the order (e.g. inner class declarations).
+         * Returns the shared fallback index without checking [STRICT_MODE]. This is useful
+         * for declarations where we don't track bytecode order (e.g. inner class declarations).
          */
         fun nextIgnoreSealed(): Int {
-            return nextId ++
+            return if (sealed) nextId else nextId++
         }
     }
     companion object {
