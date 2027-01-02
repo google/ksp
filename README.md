@@ -83,7 +83,7 @@ file based on your target platforms, source sets, and build variants.
 
 This section provides a reference of Gradle properties for KSP.
 These properties can be set in your project's `gradle.properties` file or passed via command line
-options (`-Pproperty=value` or `-Dproperty=value`).
+options (`-Pproperty=value` or `-Dorg.gradle.project.property=value`).
 
 ### Reference Table
 
